@@ -4,6 +4,7 @@
 // « drippings » uniques sont engendrés à l'infini à partir de leur numéro.
 
 export const TABLEAU_LEN = 1800;      // longueur de descente d'un tableau, en mètres
+export const TABLEAU_COUNT = 12;      // le voyage a une fin : onze hommages composés, puis un dripping
 
 // Règles de jeu (champ « regles ») : chaque peintre change la façon de jouer.
 //   pad       : fleurs-trampolines posées sur la vague

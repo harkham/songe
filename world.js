@@ -9,7 +9,7 @@ import {
   SKY3D_VERT, SKY3D_FRAG, TERRAIN3D_VERT, TERRAIN3D_FRAG, PROP_VERT, PROP_FRAG,
   RAIL_VERT, RAIL_FRAG, FRAME3D_VERT, RIDER_VERT, RIDER_FRAG, POINTS_VERT, POINTS_FRAG,
 } from './shaders3d.js';
-import { TABLEAU_LEN, tableau, tableauIndex } from './tableaux.js';
+import { TABLEAU_LEN, TABLEAU_COUNT, tableau, tableauIndex } from './tableaux.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -236,6 +236,7 @@ export class World {
     this.slip = 0;
 
     this.alive = true;
+    this.finished = false;           // toutes les toiles traversées
     this.lives = START_LIVES; this.maxLives = MAX_LIVES;
     this.invuln = 0;
     this.lifeLights = 0; this.lifeGoal = 70;
@@ -1278,6 +1279,20 @@ export class World {
     if (this.invuln > 0) this.invuln -= dt;
 
     const ti = tableauIndex(s);
+    if (this.finished) {
+      this.blancS += 75 * dt;                               // la toile redevient blanche, prête à être repeinte
+      return;
+    }
+    if (ti >= TABLEAU_COUNT) {
+      // dernier cadre franchi : le voyage s'achève
+      this.finished = true;
+      this.blancOn = true;
+      this.blancS = s - 120;
+      if (this.playing) this._gain(2000);
+      this.events.push({ type: 'finale' });
+      this.autopilot = true;
+      return;
+    }
     if (ti > this.tabIndex) {
       this.tabIndex = ti;
       this.defis = makeDefis(ti);
@@ -1352,9 +1367,9 @@ export class World {
     u.uPulse.value = audio.pulse;
     u.uSpeed.value = this.speed;
     u.uRadiance.value = this.radiance;
-    u.uBlancOn.value = this.blancOn && !this.autopilot ? 1 : 0;
+    u.uBlancOn.value = (this.blancOn && !this.autopilot) || this.finished ? 1 : 0;
     u.uBlancZ.value = -this.blancS;
-    u.uBlancSky.value = this.alive ? 0 : clamp((this.blancS - this.s) / 260, 0, 1);
+    u.uBlancSky.value = this.alive && !this.finished ? 0 : clamp((this.blancS - this.s + (this.finished ? 60 : 0)) / 260, 0, 1);
     u.uShock3.value.set(this.shock.x, this.shock.z, this.shock.r, this.shock.a);
     const sc = tableau(this.tabIndex).shock;
     u.uShockCol3.value.set(sc[0], sc[1], sc[2]);

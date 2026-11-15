@@ -318,14 +318,15 @@ const RECORD_KEY = 'atelier-onirique.descente.record';
 function readRecord() {
   try { return Number(localStorage.getItem(RECORD_KEY)) || 0; } catch { return 0; }
 }
-function gameOver() {
+function gameOver(finale = false) {
   state = 'fin';
+  $('fin-titre').textContent = finale ? 'Le voyage s’achève' : 'La toile s’efface';
   const score = Math.floor(world.score);
   const best = readRecord();
   if (score > best) { try { localStorage.setItem(RECORD_KEY, String(score)); } catch { /* stockage indisponible */ } }
   const n = world.tabIndex + 1;
   $('fin-toiles').textContent = `${n} toile${n > 1 ? 's' : ''}`;
-  $('fin-dernier').textContent = `« ${tableau(world.tabIndex).titre} »`;
+  $('fin-dernier').textContent = finale ? 'toutes les toiles traversées' : `« ${tableau(world.tabIndex).titre} »`;
   $('fin-distance').textContent = `${Math.floor(world.s).toLocaleString('fr-FR')} m`;
   $('fin-lumieres').textContent = world.stats.lights.toLocaleString('fr-FR');
   $('fin-parfaits').textContent = `${world.stats.figures} · ${world.stats.rails} rail${world.stats.rails > 1 ? 's' : ''}`;
@@ -339,7 +340,7 @@ function gameOver() {
     ui.fin.classList.add('visible');
     document.body.classList.remove('en-jeu');
     $('repeindre').focus();
-  }, 2000);
+  }, finale ? 3400 : 2000);
 }
 
 $('paisible').addEventListener('click', () => { if (state === 'titre') startGame('paisible'); });
@@ -433,6 +434,7 @@ function handleEvents(events) {
         pop(ui.vies);
         break;
       case 'death': audio.death(); gameOver(); break;
+      case 'finale': audio.defiAll(); audio.gate(); flash = 1; if (state === 'jeu') gameOver(true); break;
       case 'life': audio.life(); pop(ui.vies); break;
       case 'wing': audio.wing(); pop(ui.ailes); break;
       case 'flap': audio.flap(); cam.punchV += 3; break;
@@ -500,7 +502,8 @@ function frame(now) {
   pu.uDanger.value = survie && world.alive && world.lives === 1 ? 0.6 + 0.4 * Math.sin(now / 1000 * 4.2) : 0;
   pu.uGrace.value = world.uniforms.uGrace.value;
   pu.uRush.value = smoothstep(26, 60, sp) + 0.5 * world.uniforms.uGrace.value;
-  pu.uBlancNear.value += ((survie ? (world.alive ? clamp(1 - gap / 75, 0, 1) : 1) : 0) - pu.uBlancNear.value) * damp(4, dtReal);
+  const whiteOut = world.finished || !world.alive ? 1 : survie ? clamp(1 - gap / 75, 0, 1) : 0;
+  pu.uBlancNear.value += (whiteOut - pu.uBlancNear.value) * damp(world.finished ? 1.2 : 4, dtReal);
   bloom.strength = 0.55 + 0.3 * aberrPulse + 0.25 * world.uniforms.uGrace.value;
 
   composer.render();

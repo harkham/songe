@@ -237,12 +237,12 @@ export class AudioEngine {
     out.gain.exponentialRampToValueAtTime(vel, when + 0.006);
     out.gain.exponentialRampToValueAtTime(0.0001, when + dur);
     const car = ctx.createOscillator(); car.type = 'sine'; car.frequency.value = f;
-    const mod = ctx.createOscillator(); mod.type = 'sine'; mod.frequency.value = f * 3.51;
+    const mod = ctx.createOscillator(); mod.type = 'sine'; mod.frequency.value = Math.min(f * 3.51, 18000);
     const mg = ctx.createGain();
     mg.gain.setValueAtTime(f * 1.6 * bright, when);
     mg.gain.exponentialRampToValueAtTime(1, when + 0.25);
     mod.connect(mg).connect(car.frequency);
-    const oct = ctx.createOscillator(); oct.type = 'triangle'; oct.frequency.value = f * 2;
+    const oct = ctx.createOscillator(); oct.type = 'triangle'; oct.frequency.value = Math.min(f * 2, 18000);
     const og = ctx.createGain();
     og.gain.setValueAtTime(0.22, when);
     og.gain.exponentialRampToValueAtTime(0.001, when + dur * 0.4);
