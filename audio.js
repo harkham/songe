@@ -25,6 +25,7 @@ export class AudioEngine {
     this.combo = 0;
     this.comboTime = 0;
     this.fever = 0;
+    this.arc = 0;                // avancée dans la toile (0 à 1) : l'ambiance s'ouvre de cadre en cadre
   }
 
   /* ------------------------------ démarrage ------------------------------ */
@@ -82,12 +83,15 @@ export class AudioEngine {
     dR.connect(pR).connect(this.sum);
     dR.connect(this.reverb);
 
+    // les cloches passent par un filtre doux qui retire leurs harmoniques les plus perçantes
     this.bellBus = ctx.createGain();
-    this.bellBus.connect(this.sum);
-    const bellEcho = ctx.createGain(); bellEcho.gain.value = 0.42;
+    const bellTone = ctx.createBiquadFilter();
+    bellTone.type = 'lowpass'; bellTone.frequency.value = 4800; bellTone.Q.value = 0.5;
+    this.bellBus.connect(bellTone).connect(this.sum);
+    const bellEcho = ctx.createGain(); bellEcho.gain.value = 0.3;
     const bellRev = ctx.createGain(); bellRev.gain.value = 0.5;
-    this.bellBus.connect(bellEcho).connect(this.echo);
-    this.bellBus.connect(bellRev).connect(this.reverb);
+    bellTone.connect(bellEcho).connect(this.echo);
+    bellTone.connect(bellRev).connect(this.reverb);
 
     this._buildPad(now);
     this._buildWind();
@@ -287,26 +291,25 @@ export class AudioEngine {
   takeoff(power) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime, sc = this.music.scale;
-    const n = clamp(3 + Math.floor(power / 5), 3, 9);
+    const n = clamp(2 + Math.floor(power / 6), 2, 6);
     const start = (Math.random() * 3) | 0;
     for (let i = 0; i < n; i++) {
       const k = start + i;
       const midi = sc[k % sc.length] + (k >= sc.length ? 12 : 0);
-      this._bell(midi, now + i * 0.072, 0.15 * (1 - i * 0.05), 1.6 + i * 0.1, 0.9);
+      this._bell(midi, now + i * 0.072, 0.12 * (1 - i * 0.05), 1.6 + i * 0.1, 0.9);
       this._visualPulse(now + i * 0.072);
     }
     this._noiseBurst(now, 0.5, 600, 3200, 0.05, 0.8);
   }
 
-  // Luciole : la gamme monte tant que les collectes s'enchaînent
+  // Luciole : la gamme monte puis redescend tant que les collectes s'enchaînent, sans grimper d'octave
   collect(kind) {
     if (!this.ctx) return;
     const now = this.ctx.currentTime, sc = this.music.scale;
     if (now - this.comboTime > 1.6) this.combo = (Math.random() * 3) | 0;
     this.comboTime = now;
-    const k = this.combo++;
-    const midi = sc[k % sc.length] + 12 * Math.min(1, Math.floor(k / sc.length)) + (kind === 1 ? 12 : 0);
-    this._bell(midi, now, 0.13, 1.3, 1.2);
+    const k = this.combo++, top = sc.length - 1;
+    this._bell(sc[top - Math.abs(k % (2 * top) - top)], now, kind === 1 ? 0.1 : 0.08, 1.1, 0.7);
     this._visualPulse(now);
   }
 
@@ -350,6 +353,15 @@ export class AudioEngine {
     this._thump(now, 120, 30, 0.6, 1.2);
     this.graceOn = false;
     this.master.gain.setTargetAtTime(0.28, now, 0.9);
+  }
+
+  // Le voyage s'achève : gong, la gamme s'ouvre, la musique s'éloigne
+  finale() {
+    if (!this.ctx) return;
+    this.gate();
+    this.defiAll();
+    this.graceOn = false;
+    this.master.gain.setTargetAtTime(0.28, this.ctx.currentTime, 1.6);
   }
 
   // Vie regagnée : accord qui s'ouvre
@@ -453,29 +465,31 @@ export class AudioEngine {
 
   /* ------------------------------ mise à jour ---------------------------- */
 
-  // s : { altitude, speed, vy, ground, hold, music, fever, danger, blanc }
+  // s : { altitude, speed, vy, ground, hold, music, progress, fever, danger, blanc }
   update(dt, s) {
     this.pulse *= Math.exp(-dt * 5);
     if (!this.ctx) return;
     const ctx = this.ctx, now = ctx.currentTime;
     this.fever = s.fever;
+    this.arc = s.progress;
 
-    // nappe : le filtre s'ouvre avec l'altitude
+    // nappe : le filtre s'ouvre avec l'altitude, et peu à peu au fil de la toile
     const alt = clamp(s.altitude / 70, 0, 1);
-    this.padFilter.frequency.setTargetAtTime((300 * Math.pow(2, alt * 4.1) + s.speed * 6) * (this.graceOn ? 2.2 : 1), now, 0.18);
+    this.padFilter.frequency.setTargetAtTime(
+      (280 * Math.pow(2, alt * 2.9) + s.speed * 4) * (0.8 + 0.4 * this.arc) * (this.graceOn ? 1.6 : 1), now, 0.18);
     this.airGain.gain.setTargetAtTime(clamp((s.altitude - 28) / 50, 0, 1) * 0.9, now, 0.5);
 
     // vent : hauteur et volume suivent la vitesse ; le plongeon l'assombrit et le gonfle
     const sp = clamp(s.speed / 60, 0, 1);
     const dive = s.hold && !s.ground ? 1 : 0;
-    this.windFilter.frequency.setTargetAtTime((320 + 2300 * sp) * (dive ? 0.6 : 1), now, 0.12);
-    this.windGain.gain.setTargetAtTime(0.02 + 0.2 * Math.pow(sp, 1.5) + 0.07 * dive, now, 0.12);
+    this.windFilter.frequency.setTargetAtTime((300 + 1500 * sp) * (dive ? 0.6 : 1), now, 0.12);
+    this.windGain.gain.setTargetAtTime(0.015 + 0.12 * Math.pow(sp, 1.5) + 0.05 * dive, now, 0.12);
     this.windPan.pan.setTargetAtTime(clamp(s.vy / 60, -0.5, 0.5), now, 0.3);
 
     // pinceau sur la toile : grain irrégulier quand on glisse
-    const grain = s.ground ? (0.035 + 0.11 * sp) * (0.55 + 0.9 * Math.random()) : 0;
+    const grain = s.ground ? (0.02 + 0.05 * sp) * (0.6 + 0.8 * Math.random()) : 0;
     this.brushGain.gain.setTargetAtTime(grain, now, 0.03);
-    this.brushFilter.frequency.setTargetAtTime(3800 + 3500 * sp, now, 0.1);
+    this.brushFilter.frequency.setTargetAtTime(2800 + 2200 * sp, now, 0.1);
 
     // séquenceur génératif
     if (s.music !== this.music) this._setMusic(s.music);
@@ -511,9 +525,10 @@ export class AudioEngine {
       this.chordIdx = (this.chordIdx + 1) % m.chords.length;
       this._setChord(m.chords[this.chordIdx], 0.9);
     }
-    // pizzicati épars tirés de l'accord courant ; plus denses dans l'ivresse de vitesse
+    // pizzicati épars tirés de l'accord courant ; rares à l'entrée de la toile, ils s'étoffent
+    // jusqu'au cadre suivant, et se resserrent dans l'ivresse de vitesse
     const strong = i % 4 === 0;
-    const p = m.density * (strong ? 1.5 : 0.8) + this.fever * 0.4;
+    const p = m.density * (strong ? 1.5 : 0.8) * (0.45 + 0.55 * this.arc) + this.fever * 0.25;
     // dernière vie : un cœur bat sous la musique
     if (this.danger && i % 4 === 0) {
       this._thump(when, 58, 38, 0.30, 0.20);
@@ -522,11 +537,12 @@ export class AudioEngine {
     // état de grâce : la gamme ruisselle à chaque croche
     if (this.graceOn) {
       const sc = m.scale;
-      this._bell(sc[(i * 3) % sc.length] + (i % 2 ? 12 : 0), when, 0.06, 0.7, 1.4);
+      this._bell(sc[(i * 3) % sc.length] - (i % 2 ? 12 : 0), when, 0.06, 0.7, 1.4);
       this._visualPulse(when);
     }
     if (Math.random() < p) {
-      const tone = this.chord[(Math.random() * 5) | 0] + (Math.random() < 0.6 ? 12 : 24);
+      // registre : grave et feutré d'abord, plus scintillant à l'approche du cadre
+      const tone = this.chord[(Math.random() * 5) | 0] + (Math.random() < 0.85 - 0.45 * this.arc ? 12 : 24);
       this._bell(tone, when, strong ? 0.07 : 0.045, 0.9, 0.5);
       this._visualPulse(when);
     }

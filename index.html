@@ -113,6 +113,7 @@
     #score small { font: italic 400 .6em/1 var(--serif); margin-left: .5em; color: var(--or); opacity: 0; transition: opacity .3s; }
     #score.double small { opacity: 1; }
     #score.double { color: var(--or); text-shadow: 0 0 18px rgba(255, 200, 100, .8); }
+    #distance { font: italic 400 clamp(1.1rem, 2vw, 1.5rem)/1 var(--serif); letter-spacing: .1em; font-variant-numeric: tabular-nums; }
 
     /* défis du tableau : trois médaillons */
     #defis { display: flex; gap: 9px; }
@@ -215,6 +216,7 @@
     <div id="grace"></div>
     <div class="droite">
       <div id="score">0<small>× 2</small></div>
+      <div id="distance">0 m</div>
       <div id="defis"></div>
     </div>
   </div>
@@ -224,7 +226,7 @@
   </div>
 
   <div id="fin">
-    <h2>La toile s’efface</h2>
+    <h2 id="fin-titre">La toile s’efface</h2>
     <p class="dernier" id="fin-dernier"></p>
     <div class="total" id="fin-score"></div>
     <p class="record" id="fin-record"></p>

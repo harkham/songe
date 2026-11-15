@@ -1,9 +1,10 @@
 // tableaux.js — Le voyage : une suite d'hommages à des peintres, traversés sans jamais revenir
 // en arrière. Chaque tableau définit son décor (style de shader), sa houle, ses pigments,
-// son atmosphère et sa couleur harmonique. Au-delà des toiles composées à la main, des
-// « drippings » uniques sont engendrés à l'infini à partir de leur numéro.
+// son atmosphère et sa couleur harmonique. Après les toiles composées à la main vient un
+// dernier « dripping », engendré à partir de son numéro ; passé son cadre, le voyage s'achève.
 
-export const TABLEAU_LEN = 1200;      // distance d'un tableau
+export const TABLEAU_LEN = 1560;      // distance d'un tableau
+export const TABLEAU_COUNT = 12;      // le voyage a une fin : onze hommages composés, puis un dripping
 
 // Règles de jeu (champ « regles ») : chaque peintre change la façon de jouer.
 //   pad       : fleurs-trampolines posées sur la vague
@@ -209,7 +210,12 @@ export function tableau(i) {
     t = i < COMPOSES.length ? { seed: 0, ...COMPOSES[i] } : dripping(i);
     // la houle se creuse à mesure que l'on s'enfonce dans le voyage
     const k = 1 + Math.min(i, 14) * 0.028;
-    t.waves = t.waves.map((a) => a * k);
+    // ... et se dérègle : d'abord des collines régulières, portées par la seule grande onde, puis
+    // les ondes secondaires reprennent leur place et le relief devient imprévisible
+    const m = 0.15 + 1.05 * Math.pow(Math.min(1, i / (TABLEAU_COUNT - 1)), 1.4);
+    const [grande, ...petites] = t.waves;
+    const reste = petites.reduce((s, a) => s + a, 0);
+    t.waves = [grande + 0.3 * Math.max(0, 1 - m) * reste, ...petites.map((a) => a * m)].map((a) => a * k);
     t.index = i;
     cache.set(i, t);
   }

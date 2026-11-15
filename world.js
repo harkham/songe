@@ -8,7 +8,7 @@ import {
   RIBBON_VERT, RIBBON_FRAG, FRAME_VERT, FRAME_FRAG, SPIRIT_VERT, SPIRIT_FRAG,
   TRAIL_VERT, TRAIL_FRAG, PARTICLE_VERT, PARTICLE_FRAG,
 } from './shaders.js';
-import { TABLEAU_LEN, tableau, tableauIndex } from './tableaux.js';
+import { TABLEAU_LEN, TABLEAU_COUNT, tableau, tableauIndex } from './tableaux.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -106,9 +106,10 @@ const STRATO = 45;         // altitude des courants ascendants
 const hurtImpact = (tab) => Math.max(52, 62 - tab);
 const START_LIVES = 3, MAX_LIVES = 4;
 const INVULN = 2.4;
-const MAX_WINGS = 3, WING_COST = 6;      // lumières par coup d'aile
+const MAX_WINGS = 3, WING_COST = 4;      // lumières par coup d'aile
 const GRACE_TIME = 6.5, GRACE_SPEED = 46;
 const BLANC_START = 70, BLANC_MAX = 95;  // retard initial et retard maximal du Blanc
+const FINALE_SWEEP = 2.6;                // secondes que met le Blanc à recouvrir l'écran au terme du voyage
 
 const TERR_N = 360;        // colonnes de la bande de vague
 const TERR_MARGIN = 2.2;   // marge au-dessus de la surface (écume)
@@ -119,7 +120,7 @@ const TRAIL_MAX = 96;
 const MAX_PART = 1200;
 const MAX_ORBS = 300;
 const MAX_GADGETS = 64;
-const CHUNK = 120;         // un tableau = 10 tronçons
+const CHUNK = 120;         // un tableau = 13 tronçons
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -162,7 +163,7 @@ function makeDefis(i) {
     : (i % 2 === 0 ? { type: 'altitude', goal: 55 } : { type: 'rubans', goal: 3 });
   return [
     { type: 'parfaits', goal: 3 + Math.min(3, Math.floor(i / 4)) },
-    { type: 'lumieres', goal: Math.min(60, 30 + i * 4) },
+    { type: 'lumieres', goal: Math.min(44, 22 + i * 3) },
     third,
   ].map((d) => ({ ...d, val: 0, done: false }));
 }
@@ -258,7 +259,7 @@ export class World {
     this.maxLives = MAX_LIVES;
     this.invuln = 0;
     this.lifeLights = 0;
-    this.lifeGoal = 70;
+    this.lifeGoal = 40;
     this.blancX = -BLANC_START;
     this.blancOn = mode === 'survie';
 
@@ -273,6 +274,8 @@ export class World {
 
     // voyage, score, défis
     this.tabIndex = 0;
+    this.finished = false;            // dernier cadre franchi
+    this.finale = 0;                  // avancée du Blanc final (1 : écran recouvert)
     this.score = 0;
     this.lastX = 0;
     this.defis = makeDefis(0);
@@ -940,7 +943,7 @@ export class World {
         ribbons.push(r);
         // perles de lumière le long du ruban
         if (rng() < 0.8) {
-          for (let x = r.x0 + r.L * 0.12; x < r.x0 + r.L * 0.9; x += 3.6) orb(x, r.f(x) + 1.4, t >= 3 ? 1 : 0);
+          for (let x = r.x0 + r.L * 0.12; x < r.x0 + r.L * 0.9; x += 7) orb(x, r.f(x) + 1.4, t >= 3 ? 1 : 0);
         }
       }
     }
@@ -954,8 +957,8 @@ export class World {
         const xc = x + s0 / (s0 - s1), hc = terrainH(xc);
         if (hc > 0.8 && rng() < 0.6) {
           const vx = 24 + rng() * 10, vy = 15 + rng() * 10;
-          for (let i = 0; i < 6; i++) {
-            const t = (i + 1) * 0.22;
+          for (let i = 0; i < 4; i++) {
+            const t = (i + 1) * 0.33;
             const ox = xc + vx * t, oy = hc + 1.6 + vy * t - 0.5 * G * 0.47 * t * t;
             if (oy > terrainH(ox) + 1.5) orb(ox, oy, 0);
           }
@@ -965,11 +968,11 @@ export class World {
         if (padRule && rng() < 0.7) {
           // fleur-trampoline au creux de la vague, couronnée de lumières
           gadget('pad', xt, terrainH(xt), { skin: padRule.skin, reach: 3 });
-          for (let i = 0; i < 4; i++) orb(xt + 4 + i * 3.2, terrainH(xt) + 9 + i * 3.4 - i * i * 0.5, 0);
+          for (let i = 0; i < 3; i++) orb(xt + 4 + i * 4.8, terrainH(xt) + 9 + i * 5.1 - i * i * 1.125, 0);
         } else if (rng() < 0.4) {
           // creux : perles posées sur l'eau
-          for (let i = 0; i < 4; i++) {
-            const ox = xt + (i - 1.5) * 2.2;
+          for (let i = 0; i < 3; i++) {
+            const ox = xt + (i - 1) * 3.3;
             orb(ox, terrainH(ox) + 1.3, 0);
           }
         }
@@ -1066,7 +1069,7 @@ export class World {
   // Une lumière : rayonnement, charge d'aile, et à terme une vie
   _collect(o) {
     const n = o.kind === 1 ? 2 : 1;
-    this.radiance = Math.min(1, this.radiance + 0.02 * n);
+    this.radiance = Math.min(1, this.radiance + 0.035 * n);
     this.events.push({ type: 'collect', x: o.x, y: o.y, kind: o.kind });
     if (!this.playing) return;
     this.stats.lights += n;
@@ -1085,7 +1088,7 @@ export class World {
       if (this.lifeLights >= this.lifeGoal && this.lives < this.maxLives) {
         this.lives++;
         this.lifeLights = 0;
-        this.lifeGoal += 30;
+        this.lifeGoal += 15;
         this.events.push({ type: 'life', lives: this.lives });
       }
     }
@@ -1098,7 +1101,7 @@ export class World {
     const p = this.player, v = this.view;
     this.catapulte = tableau(this.tabIndex).regles.some((r) => r.t === 'catapulte');
 
-    if (this.alive) {
+    if (this.alive && this.finale < 1) {
       this.hold = this.autopilot ? this._autoDecide() : this.inputHold;
       this.acc += dt;
       let n = 0;
@@ -1123,7 +1126,7 @@ export class World {
 
     this._updateChunks();
     this._updateOrbs(dt);
-    this._rules(dt);
+    this._rules(dt, cam);
     for (const e of this.events) {
       this._burst(e);
       if (e.type === 'land') this.squash = e.perfect ? 1 : Math.min(0.8, e.impact * 0.05);
@@ -1160,16 +1163,32 @@ export class World {
   }
 
   // Règles au long cours : voyage, score, grâce, le Blanc
-  _rules(dt) {
+  _rules(dt, cam) {
     const p = this.player;
     if (!this.alive) {
       this.blancX += 260 * dt;          // le Blanc balaie toute la toile
+      return;
+    }
+    if (this.finished) {
+      // le Blanc traverse l'écran d'un bord à l'autre, sans reculer s'il talonnait déjà l'esprit
+      this.finale += dt / FINALE_SWEEP;
+      const front = cam.x + cam.halfW * (2.6 * this.finale - 1.3);
+      this.blancX = this.mode === 'survie' ? Math.max(this.blancX, front) : front;
       return;
     }
     if (this.invuln > 0) this.invuln -= dt;
 
     // franchissement d'un cadre : nouveau tableau, nouveaux défis
     const ti = tableauIndex(p.x);
+    if (ti >= TABLEAU_COUNT) {
+      // dernier cadre : le voyage s'achève, l'esprit poursuit seul sa route sous la toile vierge
+      this._gain(250);
+      this.finished = true;
+      this.autopilot = true;
+      this.grace = 0;
+      this.events.push({ type: 'finale' });
+      return;
+    }
     if (ti > this.tabIndex) {
       this.tabIndex = ti;
       this.defis = makeDefis(ti);

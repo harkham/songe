@@ -6,7 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { World, ampAt } from './world.js';
-import { tableau, romain } from './tableaux.js';
+import { TABLEAU_LEN, tableau, romain } from './tableaux.js';
 import { AudioEngine } from './audio.js';
 import { POST_VERT, POST_FRAG } from './shaders.js';
 
@@ -170,7 +170,7 @@ function updateShocks(dt) {
 let state = 'titre';            // 'titre' | 'jeu' | 'fin'
 const ui = {
   accueil: $('accueil'), hud: $('hud'), vies: $('vies'), sursis: $('sursis'), ailes: $('ailes'),
-  score: $('score'), defis: $('defis'), grace: $('grace'), cartel: $('cartel'), fin: $('fin'), voile: $('voile'),
+  score: $('score'), distance: $('distance'), defis: $('defis'), grace: $('grace'), cartel: $('cartel'), fin: $('fin'), voile: $('voile'),
 };
 const DEFI_ICONS = { parfaits: 'i-goutte', lumieres: 'i-etoile', altitude: 'i-aile', rubans: 'i-ruban', regle: 'i-spirale' };
 const shown = {};               // dernier état écrit dans le DOM (évite les écritures inutiles)
@@ -194,10 +194,11 @@ function updateHud() {
   set('sursis', Math.round(100 * world.lifeLights / world.lifeGoal), (p) => ui.sursis.style.setProperty('--p', p + '%'));
   set('wings', world.wings, (n) => [...ui.ailes.children].forEach((el, i) => el.classList.toggle('pleine', i < n)));
   set('wingPart', world.wingLights, (n) => {
-    [...ui.ailes.children].forEach((el, i) => el.style.setProperty('--p', i === world.wings ? Math.round(100 * n / 6) + '%' : '0%'));
+    [...ui.ailes.children].forEach((el, i) => el.style.setProperty('--p', i === world.wings ? Math.round(100 * n / 4) + '%' : '0%'));
   });
   set('score', Math.floor(world.score), (n) => { ui.score.firstChild.textContent = n.toLocaleString('fr-FR'); });
   set('x2', world.grace > 0, (on) => ui.score.classList.toggle('double', on));
+  set('distance', Math.floor(world.player.x), (n) => { ui.distance.textContent = `${n.toLocaleString('fr-FR')} m`; });
   const g = world.grace > 0 ? world.grace / 6.5 : world.graceMeter;
   set('grace', Math.round(g * 100), (p) => ui.grace.style.setProperty('--p', p + '%'));
   set('enGrace', world.grace > 0, (on) => ui.grace.classList.toggle('active', on));
@@ -278,15 +279,16 @@ const RECORD_KEY = 'atelier-onirique.record';
 function readRecord() {
   try { return Number(localStorage.getItem(RECORD_KEY)) || 0; } catch { return 0; }
 }
-function gameOver() {
+function gameOver(finale = false) {
   state = 'fin';
   held.clear();
+  $('fin-titre').textContent = finale ? 'Le voyage s’achève' : 'La toile s’efface';
   const score = Math.floor(world.score);
   const best = readRecord();
   if (score > best) { try { localStorage.setItem(RECORD_KEY, String(score)); } catch { /* stockage indisponible */ } }
   const n = world.tabIndex + 1;
   $('fin-toiles').textContent = `${n} toile${n > 1 ? 's' : ''}`;
-  $('fin-dernier').textContent = `« ${tableau(world.tabIndex).titre} »`;
+  $('fin-dernier').textContent = finale ? 'toutes les toiles traversées' : `« ${tableau(world.tabIndex).titre} »`;
   $('fin-distance').textContent = `${Math.floor(world.player.x).toLocaleString('fr-FR')} m`;
   $('fin-lumieres').textContent = world.stats.lights.toLocaleString('fr-FR');
   $('fin-parfaits').textContent = `${world.stats.perfects} (série de ${world.stats.bestChain})`;
@@ -299,7 +301,7 @@ function gameOver() {
     ui.fin.classList.add('visible');
     document.body.classList.remove('en-jeu');
     $('repeindre').focus();
-  }, 1900);
+  }, finale ? 3200 : 1900);
 }
 
 $('paisible').addEventListener('click', () => { if (state === 'titre') startGame('paisible'); });
@@ -376,6 +378,10 @@ function handleEvents(events) {
         pop(ui.vies);
         break;
       case 'death': audio.death(); gameOver(); break;
+      case 'finale':
+        if (state === 'jeu') { flash = 1; audio.finale(); gameOver(true); }
+        else toMenu();                  // à l'accueil, la démonstration repart du premier tableau
+        break;
       case 'life': audio.life(); pop(ui.vies); break;
       case 'wing': audio.wing(); pop(ui.ailes); break;
       case 'flap': audio.flap(); cam.punchV += 3; break;
@@ -424,9 +430,9 @@ function frame(now) {
 
   audio.update(dtReal, {
     altitude: v.y, speed: v.speed, vy: v.vy, ground: v.ground, hold: world.hold,
-    music: tableau(world.tabIndex).music, fever: Math.max(world.fever, world.grace > 0 ? 1 : 0),
-    danger: survie && world.alive && world.lives === 1,
-    blanc: survie && world.alive ? clamp(1 - (world.player.x - world.blancX) / 60, 0, 1) : 0,
+    music: tableau(world.tabIndex).music, progress: (world.player.x / TABLEAU_LEN) % 1, fever: Math.max(world.fever, world.grace > 0 ? 1 : 0),
+    danger: survie && world.playing && world.lives === 1,
+    blanc: survie && world.playing ? clamp(1 - (world.player.x - world.blancX) / 60, 0, 1) : 0,
     alive: world.alive,
   });
 
@@ -443,9 +449,9 @@ function frame(now) {
   pu.uAberr.value = 0.0016 + 0.0022 * clamp(v.speed / 60, 0, 1) + 0.002 * world.fever + 0.012 * aberrPulse;
   pu.uFlash.value = flash;
   pu.uHurt.value = hurtFx;
-  pu.uDanger.value = survie && world.alive && world.lives === 1 ? 0.6 + 0.4 * Math.sin(now / 1000 * 4.2) : 0;
+  pu.uDanger.value = survie && world.playing && world.lives === 1 ? 0.6 + 0.4 * Math.sin(now / 1000 * 4.2) : 0;
   pu.uGrace.value = world.uniforms.uGrace.value;
-  pu.uBlanc.value.set(0.5 + (world.blancX - cam.x) / (2 * cam.halfW), survie ? 1 : 0);
+  pu.uBlanc.value.set(0.5 + (world.blancX - cam.x) / (2 * cam.halfW), survie || world.finished ? 1 : 0);
   bloom.strength = 0.6 + 0.3 * aberrPulse + 0.25 * world.uniforms.uGrace.value;
 
   composer.render();
