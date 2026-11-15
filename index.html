@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Atelier Onirique</title>
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;1,300;1,400&display=swap" rel="stylesheet">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0907; }
+    body { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+
+    #toile { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+    body.en-jeu #toile { cursor: none; }
+
+    #accueil {
+      position: fixed; inset: 0;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: clamp(2.2rem, 7vh, 4.5rem);
+      background: radial-gradient(ellipse at 50% 46%, rgba(26, 15, 8, .34) 0%, rgba(14, 8, 5, .58) 62%, rgba(7, 4, 3, .82) 100%);
+      font-family: 'Cormorant Garamond', 'Cormorant', Garamond, 'Times New Roman', serif;
+      color: #f6ead2;
+      transition: opacity 1.8s ease, visibility 0s linear 1.8s;
+    }
+    #accueil.parti { opacity: 0; visibility: hidden; pointer-events: none; }
+
+    h1 {
+      margin: 0; text-align: center; font-weight: 300; line-height: .98;
+      text-shadow: 0 2px 30px rgba(10, 5, 2, .55);
+      animation: eclore 2.6s cubic-bezier(.2, .7, .2, 1) both;
+      transition: letter-spacing 1.8s ease, filter 1.8s ease;
+    }
+    h1 .atelier {
+      display: block;
+      font-size: clamp(2.4rem, 8.4vw, 7rem);
+      letter-spacing: .42em; margin-right: -.42em;
+      text-transform: uppercase;
+    }
+    h1 .onirique {
+      display: block; margin-top: .12em;
+      font-style: italic; font-size: clamp(2.2rem, 7.4vw, 6.2rem);
+      letter-spacing: .08em;
+      color: #ffd88a;
+      text-shadow: 0 0 34px rgba(255, 190, 90, .45), 0 2px 30px rgba(10, 5, 2, .55);
+    }
+    #accueil.parti h1 { letter-spacing: .12em; filter: blur(10px); }
+
+    #entrer {
+      font: italic 400 clamp(1.1rem, 2.1vw, 1.45rem)/1 'Cormorant Garamond', 'Cormorant', Garamond, serif;
+      letter-spacing: .14em; color: #f6ead2;
+      padding: 1em 2.6em 1.05em;
+      background: rgba(246, 234, 210, .07);
+      border: 1px solid rgba(246, 234, 210, .5);
+      border-radius: 999px;
+      -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+      cursor: pointer;
+      animation: eclore 2.6s .5s cubic-bezier(.2, .7, .2, 1) both;
+      transition: background .5s, border-color .5s, box-shadow .5s, letter-spacing .5s, color .5s;
+    }
+    #entrer:hover, #entrer:focus-visible {
+      outline: none;
+      color: #fff6df;
+      background: rgba(255, 214, 130, .18);
+      border-color: #ffd88a;
+      box-shadow: 0 0 46px rgba(255, 196, 104, .38), inset 0 0 18px rgba(255, 214, 130, .14);
+      letter-spacing: .19em;
+    }
+
+    @keyframes eclore {
+      from { opacity: 0; transform: translateY(14px); filter: blur(8px); }
+      to   { opacity: 1; transform: none; filter: blur(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      h1, #entrer { animation: none; }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="toile"></canvas>
+  <div id="accueil">
+    <h1><span class="atelier">Atelier</span><span class="onirique">Onirique</span></h1>
+    <button id="entrer" type="button" autofocus>Entrer dans la toile</button>
+  </div>
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

@@ -1,0 +1,34 @@
+# RÔLE & AMBITION
+Tu es un Directeur Artistique primé et un maître du Creative Coding (expert en WebGL, shaders GLSL, physique fluide et design sonore génératif).
+Ta mission : concevoir et coder un **jeu contemplatif et poétique de type Infinite Runner / Flow Game** en web standalone, qui repousse les limites esthétiques de ce qu'une IA peut générer aujourd'hui.
+Je te donne **carte blanche totale** sur les mécaniques de mouvement, les métamorphoses et l'univers : surprends-moi et vise le niveau d'émotion visuelle de jeux comme *Journey*, *Gris* ou *Alto's Odyssey*.
+
+# LE CONCEPT : UN TABLEAU VIVANT EN MOUVEMENT
+Le joueur incarne une entité pure et évolutive (une étincelle d'encre, une silhouette de lumière, un ruban d'aquarelle — à toi de choisir la forme la plus gracieuse) qui traverse un monde pictural infini.
+- **Zéro frustration, 100 % Flow** : Pas de mort brutale ni de "Game Over" punitif. C'est une expérience de vitesse, de grâce et d'inertie. Plus les mouvements du joueur sont fluides et harmonieux, plus le monde autour de lui s'illumine, se complexifie et s'accélère.
+- **Mécaniques organiques (Carte blanche)** : Invente la progression de mouvement la plus grisante possible (ex. : glisser sur des vagues de peinture liquide, rebondir sur des nuages d'impasto, fendre les airs en laissant des traînées d'or, plonger sous la surface de la toile pour en ressortir propulsé dans les cieux...).
+
+# DIRECTION ARTISTIQUE : L'HISTOIRE DE L'ART EN FUSION
+Le décor généré procéduralement fait voyager le joueur à travers des univers inspirés des plus grands maîtres de la peinture, avec des transitions liquides où les pigments semblent se mélanger en temps réel :
+- Des ciels tourbillonnants et magnétiques à la **Van Gogh**.
+- Des reflets d'eau pastel, brumeux et lumineux à la **Monet**.
+- Des vagues monumentales et estampes graphiques à la **Hokusai**.
+- Des explosions de formes géométriques et musicales à la **Kandinsky**, ou des horizons surréalistes à la **Dalí**.
+*Libre à toi d'inventer les transitions et les effets visuels les plus spectaculaires entre ces mondes.*
+
+# LE "WAOUH FACTOR" TECHNIQUE (CAMÉRA, SHADERS & AUDIO)
+Pour que l'expérience soit inoubliable dès la première seconde :
+1. **Caméra Onirique & Cinématographique** :
+   - Profondeur de champ dynamique (flou artistique sur les plans lointains et très proches).
+   - Parallaxe abyssale (multiples strates de décor qui réagissent à l'altitude et à la vitesse).
+   - Zoom adaptatif (dézoom vertigineux lors des envolées, resserrement avec légère inclinaison et *motion blur* lors des pointes de vitesse) + micro-ondulations organiques façon mirage.
+2. **Rendu Pictural & Particules** :
+   - Grain de toile / papier aquarelle subtil sur tout l'écran.
+   - Simulation visuelle de coups de pinceau, éclaboussures de pigments réactives au passage du joueur, rubans lumineux fluides (trails) et particules atmosphériques (feuilles d'or, lucioles, pétales d'encre).
+3. **Bande-Son Générative (Web Audio API)** :
+   - Zéro fichier externe : synthétise en temps réel une musique ambiante évolutive (nappes célestes, harpe/piano pentatonique cristallin dont les notes s'harmonisent avec les actions et la vitesse du joueur).
+
+# LIVRABLES & STRUCTURE
+- **Projet autonome** : Crée une architecture propre, moderne et ultra-fluide (60 FPS garantis), prête à être lancée immédiatement dans un navigateur.
+- **Interface invisible** : Un écran titre directement fondu dans le paysage animé en temps réel (juste un titre poétique et un bouton pour entrer dans le rêve), et une interface en jeu quasi inexistante pour une immersion totale.
+- **Approche** : Présente-moi d'abord en quelques lignes ta vision créative (ce que tu as imaginé comme personnage, mouvements et transitions) et tes choix techniques, puis écris l'intégralité du code complet et fonctionnel.
