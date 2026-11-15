@@ -775,10 +775,9 @@ export class World {
         this.stats.bestChain = Math.max(this.stats.bestChain, this.chain);
         this._gain(100 * Math.min(this.chain, 5));
         this._defi('parfaits', 1);
-        this._addGrace(0.34);
+        this._addGrace(0.4);
       } else if (p.air > 0.6 && align < 0.75) {
-        this.chain = 0;
-        if (this.grace <= 0) this.graceMeter = 0;
+        this.chain = 0;                 // la série s'arrête, la jauge de grâce reste acquise
       }
       // plongeon parfait : toute la vitesse est conservée, et la surface en rend davantage
       p.s = clamp(perfect ? sp + 4 + Math.min(this.chain, 5) : vt, MIN_S, MAX_S);
@@ -1197,7 +1196,7 @@ export class World {
         this.events.push({ type: 'graceEnd' });
       }
     } else if (this.graceMeter > 0) {
-      this.graceMeter = Math.max(0, this.graceMeter - dt * 0.025);
+      this.graceMeter = Math.max(0, this.graceMeter - dt * 0.012);
     }
 
     // le Blanc : la toile vierge remonte derrière l'esprit et ronge la peinture
