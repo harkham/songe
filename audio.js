@@ -25,7 +25,8 @@ export class AudioEngine {
     this.combo = 0;
     this.comboTime = 0;
     this.fever = 0;
-    this.arc = 0;                // avancée dans la toile (0 à 1) : l'ambiance s'ouvre de cadre en cadre
+    this.arc = 0;                // avancée de la toile (0 à 1) : l'ambiance s'ouvre à mesure qu'on la peint
+    this.elan = 0;               // élan du joueur (0 à 1) : chaque palier ajoute une voix
   }
 
   /* ------------------------------ démarrage ------------------------------ */
@@ -450,11 +451,13 @@ export class AudioEngine {
     this._noiseBurst(now, 0.25, 700, 160, 0.14, 0.6);
   }
 
-  defi() {
+  // Toile achevée : l'accord s'ouvre du grave vers l'aigu
+  acheve() {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime, sc = this.music.scale;
-    this._bell(sc[4], now, 0.14, 1.6, 1.2);
-    this._bell(sc[7], now + 0.1, 0.14, 2.0, 1.2);
+    const now = this.ctx.currentTime;
+    this.chord.forEach((n, i) => this._bell(n + 12, now + i * 0.09, 0.14, 3.2, 0.9));
+    this._bell(this.chord[0] + 36, now + 0.5, 0.1, 3.6, 0.8);
+    this._noiseBurst(now, 1.2, 800, 5000, 0.05, 0.5);
   }
 
   defiAll() {
@@ -465,13 +468,14 @@ export class AudioEngine {
 
   /* ------------------------------ mise à jour ---------------------------- */
 
-  // s : { altitude, speed, vy, ground, hold, music, progress, fever, danger, blanc }
+  // s : { altitude, speed, vy, ground, hold, music, progress, elan, fever, danger, blanc }
   update(dt, s) {
     this.pulse *= Math.exp(-dt * 5);
     if (!this.ctx) return;
     const ctx = this.ctx, now = ctx.currentTime;
     this.fever = s.fever;
     this.arc = s.progress;
+    this.elan = s.elan;
 
     // nappe : le filtre s'ouvre avec l'altitude, et peu à peu au fil de la toile
     const alt = clamp(s.altitude / 70, 0, 1);
@@ -525,8 +529,16 @@ export class AudioEngine {
       this.chordIdx = (this.chordIdx + 1) % m.chords.length;
       this._setChord(m.chords[this.chordIdx], 0.9);
     }
-    // pizzicati épars tirés de l'accord courant ; rares à l'entrée de la toile, ils s'étoffent
-    // jusqu'au cadre suivant, et se resserrent dans l'ivresse de vitesse
+    // l'élan ajoute des voix : un contre-chant au premier palier, une basse qui marche au second
+    if (this.elan >= 0.34 && i % 4 === 1) {
+      this._bell(m.scale[(i * 5 + this.chordIdx * 2) % 7] - 12, when, 0.04, 0.6, 0.5);
+    }
+    if (this.elan >= 0.67 && i % 2 === 0) {
+      const f = mtof(this.chord[i % 4 === 0 ? 0 : 1]);
+      this._thump(when, f * 1.03, f, 0.14, 0.42);
+    }
+    // pizzicati épars tirés de l'accord courant ; rares sur la toile vierge, ils s'étoffent à
+    // mesure qu'elle se peint, et se resserrent dans l'ivresse de vitesse
     const strong = i % 4 === 0;
     const p = m.density * (strong ? 1.5 : 0.8) * (0.45 + 0.55 * this.arc) + this.fever * 0.25;
     // dernière vie : un cœur bat sous la musique

@@ -1,6 +1,7 @@
 // world.js — Le monde et ses règles : vagues de peinture, rubans suspendus, physique de
-// glisse, objets propres à chaque peintre, survie (vies, le Blanc), coup d'aile, état de
-// grâce, score et défis. Tout est rendu relativement à la caméra (origine flottante).
+// glisse, toile à peindre (masque de peinture, achèvement), objets propres à chaque peintre,
+// survie (vies, le Blanc), coup d'aile, élan et état de grâce, score. Tout est rendu
+// relativement à la caméra (origine flottante).
 
 import * as THREE from 'three';
 import {
@@ -8,7 +9,7 @@ import {
   RIBBON_VERT, RIBBON_FRAG, FRAME_VERT, FRAME_FRAG, SPIRIT_VERT, SPIRIT_FRAG,
   TRAIL_VERT, TRAIL_FRAG, PARTICLE_VERT, PARTICLE_FRAG,
 } from './shaders.js';
-import { TABLEAU_LEN, TABLEAU_COUNT, tableau, tableauIndex } from './tableaux.js';
+import { TABLEAU_COUNT, tableau } from './tableaux.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -24,19 +25,30 @@ const INK = [0.07, 0.04, 0.08];
 /*  Vagues : somme de sinusoïdes dont les amplitudes dépendent du tableau      */
 /* -------------------------------------------------------------------------- */
 
-const WAVE_K = [TAU / 61, TAU / 36.3, TAU / 21.7, TAU / 12.9];
+// Une toile est un panorama qui boucle : on la retraverse tant qu'elle n'est pas achevée.
+// Les ondes tiennent un nombre entier de fois dans la boucle (61 ; 36,6 ; 21,5 ; 12,8 m).
+const LOOP = 732;
+const WAVE_K = [12, 20, 34, 57].map((n) => TAU * n / LOOP);
 const WAVE_PH = [0.4, 1.7, 4.1, 2.6];
 const _amp = [0, 0, 0, 0];
 
-// La houle passe en douceur d'un tableau au suivant, à l'approche du cadre
+// Abscisse où commence chaque toile. La borne suivante n'existe qu'une fois la toile achevée.
+const bornes = [0];
+const RACCORD = 120;       // distance sur laquelle la houle passe d'une toile à la suivante
+function toileAt(x) {
+  let i = bornes.length - 1;
+  while (i > 0 && x < bornes[i]) i--;
+  return i;
+}
+
+// La houle passe en douceur d'une toile à la suivante, juste après le cadre
 function waveAmps(x) {
-  const b = Math.max(0, x) / TABLEAU_LEN;
-  const i = Math.floor(b);
-  const m = smoothstep(0.86, 1, b - i);
+  const i = toileAt(x);
   const A = tableau(i).waves;
-  if (m <= 0) return A;
-  const B = tableau(i + 1).waves;
-  for (let j = 0; j < 4; j++) _amp[j] = A[j] + (B[j] - A[j]) * m;
+  const d = x - bornes[i];
+  if (i === 0 || d >= RACCORD) return A;
+  const B = tableau(i - 1).waves, m = smoothstep(0, RACCORD, d);
+  for (let j = 0; j < 4; j++) _amp[j] = B[j] + (A[j] - B[j]) * m;
   return _amp;
 }
 export function terrainH(x) {
@@ -120,7 +132,18 @@ const TRAIL_MAX = 96;
 const MAX_PART = 1200;
 const MAX_ORBS = 300;
 const MAX_GADGETS = 64;
-const CHUNK = 120;         // un tableau = 13 tronçons
+const CHUNK = 122;         // une boucle = 6 tronçons
+const LOOP_CHUNKS = LOOP / CHUNK;
+
+// Masque de peinture de la toile en cours : la boucle en largeur, une bande d'altitude en hauteur
+const PW = 1024, PH = 128;
+const PY0 = -14, PY1 = 58;             // altitudes couvertes par le masque
+const BAND = 42;                       // hauteur à peindre au-dessus de la vague ; plus haut, le ciel ne compte pas
+const SEUIL = 0.8;                     // part de la toile à peindre pour qu'elle s'achève
+const BRUSH = 9;                       // rayon du pinceau de l'esprit
+const BLEED = 0.45;                    // vitesse (m/s) à laquelle la peinture fraîche diffuse dans la toile
+const PAINT_PTS = 0.04;                // score par élément de toile peint
+const AVANCE = 260;                    // distance entre l'achèvement et le cadre suivant
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -155,27 +178,25 @@ const PREMULTIPLIED = {
   blendDst: THREE.OneMinusSrcAlphaFactor,
 };
 
-// Trois défis par tableau : plongeons parfaits, lumières, et un troisième lié au lieu
-function makeDefis(i) {
-  const tab = tableau(i);
-  const usable = tab.regles.some((r) => r.t !== 'blot' && r.t !== 'catapulte');
-  const third = usable ? { type: 'regle', goal: 4 }
-    : (i % 2 === 0 ? { type: 'altitude', goal: 55 } : { type: 'rubans', goal: 3 });
-  return [
-    { type: 'parfaits', goal: 3 + Math.min(3, Math.floor(i / 4)) },
-    { type: 'lumieres', goal: Math.min(44, 22 + i * 3) },
-    third,
-  ].map((d) => ({ ...d, val: 0, done: false }));
-}
-
 /* -------------------------------------------------------------------------- */
 /*  Le monde                                                                   */
 /* -------------------------------------------------------------------------- */
 
 export class World {
   constructor(scene) {
+    // masque de peinture : 0 esquisse, 255 couleur ; `countable` marque ce qui compte pour l'achèvement
+    this.paint = new Uint8Array(PW * PH);
+    this.countable = new Uint8Array(PW * PH);
+    this.paintTex = new THREE.DataTexture(this.paint, PW, PH, THREE.RedFormat, THREE.UnsignedByteType);
+    this.paintTex.wrapS = THREE.RepeatWrapping;
+    this.paintTex.magFilter = THREE.LinearFilter;
+    this.paintTex.minFilter = THREE.LinearFilter;
+
     // uniformes partagés par tous les matériaux du monde
     this.uniforms = {
+      uPaint: { value: this.paintTex },
+      uPaintMap: { value: new THREE.Vector4() },
+      uPaintSide: { value: new THREE.Vector4() },
       uTime: { value: 0 },
       uCamTex: { value: new THREE.Vector2() },
       uHalfH: { value: 15 },
@@ -242,6 +263,7 @@ export class World {
   // Nouvelle partie : retour au premier tableau
   reset(mode) {
     this.mode = mode;                 // 'paisible' | 'survie'
+    bornes.length = 1;
     const y0 = terrainH(0);
     Object.assign(this.player, { x: 0, y: y0, px: 0, py: y0, vx: CRUISE, vy: 0, s: CRUISE, surf: GROUND, air: 0 });
     Object.assign(this.view, { x: 0, y: y0, cx: 0, cy: y0, vx: CRUISE, vy: 0, speed: CRUISE, angle: 0, ground: true, alt: 0 });
@@ -258,8 +280,6 @@ export class World {
     this.lives = START_LIVES;
     this.maxLives = MAX_LIVES;
     this.invuln = 0;
-    this.lifeLights = 0;
-    this.lifeGoal = 40;
     this.blancX = -BLANC_START;
     this.blancOn = mode === 'survie';
 
@@ -267,19 +287,17 @@ export class World {
     this.wings = 1;
     this.wingLights = 0;
     this.chain = 0;
-    this.graceMeter = 0;
+    this.graceMeter = 0;              // l'élan : il monte à chaque plongeon parfait, et s'accomplit en état de grâce
     this.grace = 0;
-    this.radiance = 0;
     this.catapulte = false;
 
-    // voyage, score, défis
+    // voyage, toile en cours, score
     this.tabIndex = 0;
     this.finished = false;            // dernier cadre franchi
     this.finale = 0;                  // avancée du Blanc final (1 : écran recouvert)
     this.score = 0;
-    this.lastX = 0;
-    this.defis = makeDefis(0);
-    this.stats = { lights: 0, perfects: 0, bestChain: 0, maxAlt: 0 };
+    this.stats = { lights: 0, perfects: 0, bestChain: 0, maxAlt: 0, toiles: 0 };
+    this._newToile(0);
 
     // état visuel lissé
     this.angle = 0;
@@ -305,6 +323,9 @@ export class World {
   }
 
   get playing() { return !this.autopilot && this.alive; }
+  get elan() { return this.grace > 0 ? 1 : this.graceMeter; }
+  // avancée de la toile en cours : 1 quand elle est achevée
+  get progress() { return this.done ? 1 : Math.min(1, this.toPainted / (this.toTotal * SEUIL)); }
   get vulnerable() { return this.mode === 'survie' && this.playing && this.invuln <= 0 && this.grace <= 0; }
 
   /* ------------------------------ construction --------------------------- */
@@ -537,32 +558,127 @@ export class World {
     pad.cd = 0.6;
     pad.flash = 1;
     this._gain(20);
-    this._useRule();
+    this._splash(p.x, p.y, 15);
     this.events.push({ type: 'pad', x: p.x, y: p.y });
   }
 
   _gain(pts) { if (this.playing) this.score += pts * (this.grace > 0 ? 2 : 1); }
 
-  _defi(type, val, absolute = false) {
-    if (!this.playing) return;
-    for (let i = 0; i < this.defis.length; i++) {
-      const d = this.defis[i];
-      if (d.type !== type || d.done) continue;
-      d.val = absolute ? Math.max(d.val, val) : d.val + val;
-      if (d.val >= d.goal) {
-        d.done = true;
-        this._gain(300);
-        this.events.push({ type: 'defi', index: i });
-        if (this.defis.every((x) => x.done)) {
-          this.wings = MAX_WINGS;
-          this._gain(500);
-          this.events.push({ type: 'defiAll' });
+  /* ------------------------------- peinture ------------------------------ */
+
+  // Toile vierge : le masque s'efface, et l'on recense ce qu'il y aura à peindre (une bande au-dessus de la vague)
+  _newToile(i) {
+    this.paint.fill(0);
+    this.paintDirty = true;
+    const w = tableau(i).waves;
+    let total = 0;
+    for (let c = 0; c < PW; c++) {
+      const x = (c + 0.5) * LOOP / PW;
+      let h = 0;
+      for (let j = 0; j < 4; j++) h += w[j] * Math.sin(WAVE_K[j] * x + WAVE_PH[j]);
+      for (let r = 0; r < PH; r++) {
+        const y = PY0 + (r + 0.5) * (PY1 - PY0) / PH;
+        const ok = y > h && y < h + BAND ? 1 : 0;
+        this.countable[r * PW + c] = ok;
+        total += ok;
+      }
+    }
+    this.toTotal = total;
+    this.toPainted = 0;
+    this.toileT = 0;                  // temps passé sur la toile
+    this.bleedT = 0;
+    this.done = false;                // achevée : le cadre suivant est dressé
+    this.bloomed = false;             // achevée et entièrement en couleur
+  }
+
+  // Une touche de peinture : disque au bord fondu, replié sur la boucle
+  _dab(x, y, R) {
+    const sx = PW / LOOP, sy = PH / (PY1 - PY0);
+    const cx = x * sx, cy = (y - PY0) * sy;
+    const c0 = Math.floor(cx - R * sx), c1 = Math.ceil(cx + R * sx);
+    const r0 = Math.max(0, Math.floor(cy - R * sy)), r1 = Math.min(PH - 1, Math.ceil(cy + R * sy));
+    const core = R * 0.7, m = this.paint, ok = this.countable;
+    let gained = 0;
+    for (let r = r0; r <= r1; r++) {
+      const dy = (r + 0.5 - cy) / sy;
+      for (let c = c0; c <= c1; c++) {
+        const dx = (c + 0.5 - cx) / sx;
+        const d = Math.hypot(dx, dy);
+        if (d >= R) continue;
+        const v = d <= core ? 255 : (255 * (R - d) / (R - core)) | 0;
+        const k = r * PW + ((c % PW) + PW) % PW;
+        if (v > m[k]) {
+          if (m[k] < 128 && v >= 128 && ok[k]) gained++;
+          m[k] = v;
         }
       }
     }
+    this.toPainted += gained;
+    this.paintDirty = true;
+    if (gained) this._gain(gained * PAINT_PTS);
   }
 
-  _useRule() { this._defi('regle', 1); }
+  // La peinture fraîche diffuse lentement, comme une aquarelle sur papier humide : aucun recoin
+  // ne reste hors d'atteinte, mais peindre large reste bien plus rapide qu'attendre
+  _bleed(dt) {
+    const m = this.paint, ok = this.countable;
+    const inc = Math.max(1, Math.round(255 * dt * BLEED * PW / LOOP));   // un élément se remplit le temps que le front le traverse
+    let gained = 0;
+    for (let r = 0; r < PH; r++) {
+      const row = r * PW, up = r > 0 ? row - PW : row, dn = r < PH - 1 ? row + PW : row;
+      for (let c = 0; c < PW; c++) {
+        const k = row + c, v = m[k];
+        if (v === 255) continue;
+        if (v >= 128 || m[row + (c === 0 ? PW - 1 : c - 1)] > 200 || m[row + (c === PW - 1 ? 0 : c + 1)] > 200
+          || m[up + c] > 200 || m[dn + c] > 200) {
+          const nv = Math.min(255, v + inc);
+          if (v < 128 && nv >= 128 && ok[k]) gained++;
+          m[k] = nv;
+        }
+      }
+    }
+    this.toPainted += gained;
+    this.paintDirty = true;
+  }
+
+  // Éclaboussure : une grande touche et ses gouttes projetées
+  _splash(x, y, R) {
+    this._dab(x, y, R);
+    for (let i = 0; i < 6; i++) {
+      const a = Math.random() * TAU, d = R * (0.75 + 0.55 * Math.random());
+      this._dab(x + Math.cos(a) * d, y + Math.sin(a) * d * 0.8, R * (0.18 + 0.22 * Math.random()));
+    }
+  }
+
+  // La toile est achevée : elle s'épanouit d'elle-même, et le cadre suivant se dresse plus loin
+  _achever() {
+    const p = this.player, i = this.tabIndex;
+    this.done = true;
+    const next = Math.ceil((p.x + AVANCE) / CHUNK) * CHUNK;
+    bornes.push(next);
+    for (const c of [...this.chunks.keys()]) if (c * CHUNK >= next) this.chunks.delete(c);   // la suite appartient à la toile suivante
+    const secs = this.toileT, passages = Math.floor((p.x - bornes[i]) / LOOP) + 1;
+    if (this.playing) {
+      this.stats.toiles++;
+      this._gain(300 + 1200 * clamp(1 - (secs - 25) / 75, 0, 1));          // peindre vite rapporte davantage
+      if (this.mode === 'survie' && this.lives < this.maxLives) {
+        this.lives++;                                                        // chaque toile achevée rend une vie
+        this.events.push({ type: 'life', lives: this.lives });
+      }
+    }
+    this.events.push({ type: 'acheve', index: i, secs, passages });
+  }
+
+  // Ce qui restait en esquisse prend sa couleur
+  _eclore(dt) {
+    const m = this.paint, add = Math.max(1, Math.round(255 * dt / 0.9));
+    let low = false;
+    for (let k = 0; k < m.length; k++) {
+      if (m[k] < 255) { m[k] = Math.min(255, m[k] + add); if (m[k] < 255) low = true; }
+    }
+    this.bloomed = !low;
+    this.paintDirty = true;
+  }
 
   _addGrace(v) {
     if (!this.playing || this.grace > 0) return;
@@ -635,7 +751,7 @@ export class World {
         g.cd = 0.3; g.flash = 1;
         this._gain(25);
         this._addGrace(0.1);
-        this._useRule();
+        this._splash(g.x, g.y, 15);
         this.events.push({ type: 'bump', x: g.x, y: g.y, note: g.note });
 
       } else if (g.type === 'boost') {
@@ -650,7 +766,7 @@ export class World {
         g.cd = 0.5; g.flash = 1;
         this._gain(20);
         this._addGrace(0.12);
-        this._useRule();
+        this._splash(g.x, g.y, 15);
         this.events.push({ type: 'boost', x: g.x, y: g.y });
 
       } else if (g.type === 'blot') {
@@ -685,7 +801,7 @@ export class World {
         if (sp > 66) { p.vx *= 66 / sp; p.vy *= 66 / sp; }
         if (this.time - g.seen > 0.4) {
           this._gain(15);
-          this._useRule();
+          this._splash(g.x, g.y, 15);
           this.events.push({ type: 'swirl', x: g.x, y: g.y });
         }
         g.seen = this.time;
@@ -695,7 +811,7 @@ export class World {
         if (!this.hold) p.vy = Math.min(p.vy + 72 * dt, 30);
         if (this.time - g.seen > 0.4) {
           this._gain(15);
-          this._useRule();
+          this._splash(g.x, cy, 15);
           this.events.push({ type: 'shaft', x: g.x, y: cy });
         }
         g.seen = this.time;
@@ -777,16 +893,16 @@ export class World {
         this.stats.perfects++;
         this.stats.bestChain = Math.max(this.stats.bestChain, this.chain);
         this._gain(100 * Math.min(this.chain, 5));
-        this._defi('parfaits', 1);
         this._addGrace(0.4);
+        this._splash(p.x, p.y + 2, 24 + 2 * Math.min(this.chain, 5));
       } else if (p.air > 0.6 && align < 0.75) {
-        this.chain = 0;                 // la série s'arrête, la jauge de grâce reste acquise
+        this.chain = 0;                 // la série s'arrête, et l'élan retombe d'un palier
+        if (this.grace <= 0) this.graceMeter = Math.max(0, this.graceMeter - 0.34);
       }
       // plongeon parfait : toute la vitesse est conservée, et la surface en rend davantage
       p.s = clamp(perfect ? sp + 4 + Math.min(this.chain, 5) : vt, MIN_S, MAX_S);
       p.y = s.f(p.x);
       p.surf = s;
-      if (!s.isGround && long) this._defi('rubans', 1);
       if (long) {
         this.events.push({
           type: 'land', perfect, violent, impact, speed: p.s, chain: this.chain, ribbon: !s.isGround,
@@ -922,11 +1038,13 @@ export class World {
 
   _genChunk(c) {
     const orbs = [], ribbons = [], gadgets = [];
-    const rng = mulberry32(c * 7919 + 13);
     const x0 = c * CHUNK;
-    const tab = tableau(tableauIndex(x0 + CHUNK * 0.5));
+    const toile = toileAt(x0);
+    // même contenu à chaque passage : le tronçon est tiré de la toile et de sa place dans la boucle
+    const rng = mulberry32((toile * 131 + c % LOOP_CHUNKS) * 7919 + 13);
+    const tab = tableau(toile);
     const has = (t) => tab.regles.find((r) => r.t === t);
-    const orb = (x, y, kind) => orbs.push({ x, y, kind, seed: rng(), got: false, pull: 0 });
+    const orb = (x, y, kind) => orbs.push({ x, y, ox: x, oy: y, kind, seed: rng(), got: false, pull: 0 });
     const gadget = (type, x, y, extra) => gadgets.push({
       type, x, y, r: 2.4, reach: 4, seed: rng(), cd: 0, flash: 0, dead: false, seen: -9, skin: 0, ...extra,
     });
@@ -1066,30 +1184,20 @@ export class World {
     }
   }
 
-  // Une lumière : rayonnement, charge d'aile, et à terme une vie
+  // Une lumière : une goutte de pigment là où elle flottait, et une charge d'aile
   _collect(o) {
     const n = o.kind === 1 ? 2 : 1;
-    this.radiance = Math.min(1, this.radiance + 0.035 * n);
+    this._dab(o.ox, o.oy, 6 + n);
     this.events.push({ type: 'collect', x: o.x, y: o.y, kind: o.kind });
     if (!this.playing) return;
     this.stats.lights += n;
     this._gain(10 * n);
-    this._defi('lumieres', n);
     if (this.wings < MAX_WINGS) {
       this.wingLights += n;
       if (this.wingLights >= WING_COST) {
         this.wingLights = 0;
         this.wings++;
         this.events.push({ type: 'wing' });
-      }
-    }
-    if (this.mode === 'survie') {
-      this.lifeLights = Math.min(this.lifeGoal, this.lifeLights + n);
-      if (this.lifeLights >= this.lifeGoal && this.lives < this.maxLives) {
-        this.lives++;
-        this.lifeLights = 0;
-        this.lifeGoal += 15;
-        this.events.push({ type: 'life', lives: this.lives });
       }
     }
   }
@@ -1124,6 +1232,15 @@ export class World {
     v.cx = v.x - Math.sin(this.angle) * 0.6;
     v.cy = v.y + Math.cos(this.angle) * 0.6;
 
+    // l'esprit peint là où il passe ; plus son élan est grand, plus la touche est large
+    if (this.alive && !this.finished) {
+      this.toileT += dt;
+      this._dab(v.cx, v.cy, BRUSH * (1 + 0.8 * this.elan));
+      this.bleedT += dt;
+      if (!this.done && this.bleedT >= 0.05) { this._bleed(this.bleedT); this.bleedT = 0; }
+    }
+    if (this.done && !this.bloomed) this._eclore(dt);
+
     this._updateChunks();
     this._updateOrbs(dt);
     this._rules(dt, cam);
@@ -1144,7 +1261,6 @@ export class World {
     this.squash *= Math.exp(-dt * 7);
     this.fever += (smoothstep(50, 68, v.speed) - this.fever) * damp(2.5, dt);
     this.altF += (smoothstep(30, 95, v.y) - this.altF) * damp(2, dt);
-    this.radiance = Math.max(0, this.radiance - dt * 0.004);
 
     // mémoire du sillage
     const lx = this.trailX[0], ly = this.trailY[0];
@@ -1178,8 +1294,8 @@ export class World {
     }
     if (this.invuln > 0) this.invuln -= dt;
 
-    // franchissement d'un cadre : nouveau tableau, nouveaux défis
-    const ti = tableauIndex(p.x);
+    // franchissement d'un cadre : une toile vierge à peindre
+    const ti = toileAt(p.x);
     if (ti >= TABLEAU_COUNT) {
       // dernier cadre : le voyage s'achève, l'esprit poursuit seul sa route sous la toile vierge
       this._gain(250);
@@ -1191,20 +1307,16 @@ export class World {
     }
     if (ti > this.tabIndex) {
       this.tabIndex = ti;
-      this.defis = makeDefis(ti);
+      this._newToile(ti);
       if (this.playing) {
         this._gain(250);
         this.blancX = Math.min(this.blancX, p.x - 80);     // chaque toile conquise offre un répit
       }
       this.events.push({ type: 'gate', index: ti });
     }
+    if (!this.done && this.toPainted >= this.toTotal * SEUIL) this._achever();
 
-    if (this.playing) {
-      this.score += Math.max(0, p.x - this.lastX) * (this.grace > 0 ? 2 : 1);
-      this.stats.maxAlt = Math.max(this.stats.maxAlt, p.y);
-      this._defi('altitude', p.y, true);
-    }
-    this.lastX = p.x;
+    if (this.playing) this.stats.maxAlt = Math.max(this.stats.maxAlt, p.y);
 
     if (this.grace > 0) {
       this.grace -= dt;
@@ -1242,9 +1354,9 @@ export class World {
     const u = this.uniforms, v = this.view;
     const R = Math.hypot(cam.halfW, cam.viewH) * 1.03 + 3;
 
-    // frontière entre le tableau de gauche (A) et celui de droite (B)
-    const iA = Math.max(0, Math.floor((cam.x - R) / TABLEAU_LEN));
-    const seam = (iA + 1) * TABLEAU_LEN - cam.x;
+    // frontière entre la toile de gauche (A) et celle de droite (B)
+    const iA = toileAt(cam.x - R);
+    const seam = iA + 1 < bornes.length ? bornes[iA + 1] - cam.x : 1e6;
     const A = tableau(iA), B = tableau(iA + 1);
     u.uStyleA.value = A.style;
     u.uStyleB.value = B.style;
@@ -1252,7 +1364,12 @@ export class World {
     u.uSeedB.value = B.seed;
     u.uSeam.value = seam;
     u.uSeamOn.value = seam < R + 6 ? 1 : 0;
-    u.uProgA.value = clamp((cam.x - iA * TABLEAU_LEN) / TABLEAU_LEN, 0, 1);
+    u.uProgA.value = iA === this.tabIndex ? this.progress : 1;
+
+    // peinture : la toile en cours suit le masque, une toile achevée est en couleur, la suivante en esquisse
+    u.uPaintMap.value.set((cam.x % LOOP) / LOOP, 1 / LOOP, PY0 - cam.y, 1 / (PY1 - PY0));
+    u.uPaintSide.value.set(iA === this.tabIndex ? 1 : 0, iA < this.tabIndex ? 1 : 0, iA + 1 === this.tabIndex ? 1 : 0, 0);
+    if (this.paintDirty) { this.paintTex.needsUpdate = true; this.paintDirty = false; }
 
     u.uTime.value = this.time;
     u.uCamTex.value.set(cam.x % 65536, cam.y);
@@ -1267,7 +1384,7 @@ export class World {
     u.uPlayer.value.set(v.cx - cam.x, v.cy - cam.y);
     u.uSpeed.value = v.speed;
     u.uAmp.value = ampAt(v.x) * 0.7;
-    u.uRadiance.value = this.radiance;
+    u.uRadiance.value = this.elan;
     this.skyMat.uniforms.uCover.value = R;
 
     this.frame.visible = seam < R + 6;
@@ -1341,7 +1458,7 @@ export class World {
   _syncTrail(cam) {
     const v = this.view;
     this.trailMesh.visible = this.alive;
-    const boost = this.grace > 0 ? 1 : this.radiance;
+    const boost = this.elan;
     const n = Math.min(this.trailN, Math.floor(26 + 70 * boost));
     if (n < 3) { this.ribGeo.setDrawRange(0, 0); return; }
     const pos = this.ribPos, uv = this.ribUV;
@@ -1393,7 +1510,7 @@ export class World {
       if (g.dead || ng >= MAX_GADGETS) continue;
       const rx = g.x - cam.x, ry = g.y - cam.y;
       if (Math.abs(rx) > mx || (g.type !== 'shaft' && Math.abs(ry) > my)) continue;
-      const pal = tableau(tableauIndex(g.x)).palette;
+      const pal = tableau(toileAt(g.x)).palette;
       const c = pal[(g.seed * pal.length) | 0];
       const misc = g.skin + g.seed * 0.98;
       const a = 1 + g.flash;

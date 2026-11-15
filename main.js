@@ -6,7 +6,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { World, ampAt } from './world.js';
-import { TABLEAU_LEN, tableau, romain } from './tableaux.js';
+import { TABLEAU_COUNT as TOILES, tableau, romain } from './tableaux.js';
 import { AudioEngine } from './audio.js';
 import { POST_VERT, POST_FRAG } from './shaders.js';
 
@@ -169,17 +169,15 @@ function updateShocks(dt) {
 
 let state = 'titre';            // 'titre' | 'jeu' | 'fin'
 const ui = {
-  accueil: $('accueil'), hud: $('hud'), vies: $('vies'), sursis: $('sursis'), ailes: $('ailes'),
-  score: $('score'), distance: $('distance'), defis: $('defis'), grace: $('grace'), cartel: $('cartel'), fin: $('fin'), voile: $('voile'),
+  accueil: $('accueil'), hud: $('hud'), vies: $('vies'), ailes: $('ailes'),
+  score: $('score'), distance: $('distance'), peinte: $('peinte'), peintePct: $('peinte-pct'),
+  grace: $('grace'), cartel: $('cartel'), fin: $('fin'), voile: $('voile'),
 };
-const DEFI_ICONS = { parfaits: 'i-goutte', lumieres: 'i-etoile', altitude: 'i-aile', rubans: 'i-ruban', regle: 'i-spirale' };
 const shown = {};               // dernier état écrit dans le DOM (évite les écritures inutiles)
 
 function buildHud() {
   ui.vies.innerHTML = Array.from({ length: world.maxLives }, () => '<i class="vie"></i>').join('');
   ui.ailes.innerHTML = '<i class="aile"></i>'.repeat(3);
-  ui.defis.innerHTML = world.defis.map((d) =>
-    `<span class="defi"><svg viewBox="0 0 24 24"><use href="#${DEFI_ICONS[d.type]}"/></svg></span>`).join('');
   for (const k in shown) delete shown[k];
 }
 
@@ -191,7 +189,6 @@ function set(key, value, apply) {
 
 function updateHud() {
   set('lives', world.lives, (n) => [...ui.vies.children].forEach((el, i) => el.classList.toggle('pleine', i < n)));
-  set('sursis', Math.round(100 * world.lifeLights / world.lifeGoal), (p) => ui.sursis.style.setProperty('--p', p + '%'));
   set('wings', world.wings, (n) => [...ui.ailes.children].forEach((el, i) => el.classList.toggle('pleine', i < n)));
   set('wingPart', world.wingLights, (n) => {
     [...ui.ailes.children].forEach((el, i) => el.style.setProperty('--p', i === world.wings ? Math.round(100 * n / 4) + '%' : '0%'));
@@ -202,13 +199,10 @@ function updateHud() {
   const g = world.grace > 0 ? world.grace / 6.5 : world.graceMeter;
   set('grace', Math.round(g * 100), (p) => ui.grace.style.setProperty('--p', p + '%'));
   set('enGrace', world.grace > 0, (on) => ui.grace.classList.toggle('active', on));
-  world.defis.forEach((d, i) => {
-    const el = ui.defis.children[i];
-    if (!el) return;
-    set('defi' + i, d.done ? 100 : Math.round(100 * Math.min(1, d.val / d.goal)), (p) => {
-      el.style.setProperty('--p', p + '%');
-      el.classList.toggle('fait', p >= 100);
-    });
+  set('peinte', Math.floor(100 * world.progress), (p) => {
+    ui.peinte.style.setProperty('--p', p + '%');
+    ui.peinte.classList.toggle('achevee', p >= 100);
+    ui.peintePct.textContent = `${p} %`;
   });
 }
 
@@ -219,14 +213,35 @@ function pop(el) {
 }
 
 let cartelTimer = 0;
-function showCartel(i) {
-  const t = tableau(i);
+function showCartel(i, titre, detail, ms = 5200) {
   ui.cartel.querySelector('.num').textContent = romain(i + 1);
-  ui.cartel.querySelector('.titre').textContent = t.titre;
-  ui.cartel.querySelector('.tech').textContent = `d’après ${t.peintre} · ${t.technique}`;
+  ui.cartel.querySelector('.titre').textContent = titre;
+  ui.cartel.querySelector('.tech').textContent = detail;
   ui.cartel.classList.add('visible');
   clearTimeout(cartelTimer);
-  cartelTimer = setTimeout(() => ui.cartel.classList.remove('visible'), 5200);
+  cartelTimer = setTimeout(() => ui.cartel.classList.remove('visible'), ms);
+}
+function showToile(i) {
+  const t = tableau(i);
+  showCartel(i, t.titre, `d’après ${t.peintre} · ${t.technique}`);
+}
+const duree = (e) => `${Math.round(e.secs)} s · ${e.passages} passage${e.passages > 1 ? 's' : ''}`;
+
+// Souvenirs du voyage : une vignette de chaque toile, prise à l'écran juste après le rendu
+const galerie = [];             // par toile : { img, secs, passages } ; sans durée si elle est restée inachevée
+const captures = [];            // vignettes à prendre : { index, at }
+const vignette = document.createElement('canvas');
+vignette.width = 384; vignette.height = 216;
+function takeCaptures(now) {
+  const w = canvas.width, h = canvas.height;
+  const cw = Math.min(w, h * 16 / 9), ch = cw * 9 / 16;       // cadrage 16:9 centré
+  vignette.getContext('2d').drawImage(canvas, (w - cw) / 2, (h - ch) / 2, cw, ch, 0, 0, vignette.width, vignette.height);
+  const img = vignette.toDataURL('image/jpeg', 0.85);
+  for (let i = captures.length - 1; i >= 0; i--) {
+    if (now < captures[i].at) continue;
+    (galerie[captures[i].index] ||= {}).img = img;
+    captures.splice(i, 1);
+  }
 }
 
 // Transition : un voile de toile vierge recouvre l'écran le temps de changer de scène
@@ -252,12 +267,14 @@ function startGame(mode) {
     world.reset(mode);
     state = 'jeu';
     held.clear();
+    galerie.length = 0;
+    captures.length = 0;
     ui.accueil.classList.add('parti');
     ui.fin.classList.remove('visible');
     document.body.classList.add('en-jeu');
     ui.hud.className = 'visible ' + mode;
     buildHud();
-    showCartel(0);
+    showToile(0);
   });
 }
 
@@ -275,7 +292,7 @@ function toMenu() {
   });
 }
 
-const RECORD_KEY = 'atelier-onirique.record';
+const RECORD_KEY = 'atelier-onirique.record.peinture';
 function readRecord() {
   try { return Number(localStorage.getItem(RECORD_KEY)) || 0; } catch { return 0; }
 }
@@ -286,22 +303,56 @@ function gameOver(finale = false) {
   const score = Math.floor(world.score);
   const best = readRecord();
   if (score > best) { try { localStorage.setItem(RECORD_KEY, String(score)); } catch { /* stockage indisponible */ } }
-  const n = world.tabIndex + 1;
-  $('fin-toiles').textContent = `${n} toile${n > 1 ? 's' : ''}`;
-  $('fin-dernier').textContent = finale ? 'toutes les toiles traversées' : `« ${tableau(world.tabIndex).titre} »`;
-  $('fin-distance').textContent = `${Math.floor(world.player.x).toLocaleString('fr-FR')} m`;
-  $('fin-lumieres').textContent = world.stats.lights.toLocaleString('fr-FR');
-  $('fin-parfaits').textContent = `${world.stats.perfects} (série de ${world.stats.bestChain})`;
+  const n = world.stats.toiles;
+  $('fin-dernier').textContent = finale ? 'votre exposition : douze toiles peintes'
+    : `« ${tableau(world.tabIndex).titre} » ${world.done ? 'venait d’être achevée' : 'est restée inachevée'}`;
+  $('fin-bilan').textContent = [
+    `${n} toile${n > 1 ? 's' : ''} achevée${n > 1 ? 's' : ''}`,
+    `${Math.floor(world.player.x).toLocaleString('fr-FR')} m`,
+    `${world.stats.lights.toLocaleString('fr-FR')} lumières`,
+    `${world.stats.perfects} plongeons parfaits (série de ${world.stats.bestChain})`,
+  ].join(' · ');
   $('fin-score').textContent = score.toLocaleString('fr-FR');
   $('fin-record').textContent = score > best ? 'nouveau record' : `record : ${best.toLocaleString('fr-FR')}`;
-  // le Blanc finit de balayer la toile, puis le bilan apparaît sur la toile vierge
+  // le Blanc finit de balayer la toile, puis l'exposition apparaît sur la toile vierge
   setTimeout(() => {
     if (state !== 'fin') return;
+    buildGalerie();
+    ui.cartel.classList.remove('visible');
     ui.hud.className = '';
     ui.fin.classList.add('visible');
     document.body.classList.remove('en-jeu');
     $('repeindre').focus();
   }, finale ? 3200 : 1900);
+}
+
+// Le mur d'exposition : les douze toiles, peintes, inachevée ou jamais atteintes
+function buildGalerie() {
+  const mur = $('galerie');
+  mur.textContent = '';
+  for (let i = 0; i < TOILES; i++) {
+    const g = galerie[i], t = tableau(i);
+    const fig = document.createElement('figure');
+    fig.className = !g ? 'vide' : g.secs === undefined ? 'inachevee' : '';
+    if (g && g.img) {
+      const img = document.createElement('img');
+      img.src = g.img; img.alt = '';
+      fig.append(img);
+    } else {
+      fig.append(document.createElement('span'));
+    }
+    const cap = document.createElement('figcaption');
+    const num = document.createElement('b');
+    num.textContent = romain(i + 1);
+    cap.append(num, g ? ` ${t.titre}` : '');
+    if (g) {
+      const d = document.createElement('small');
+      d.textContent = g.secs === undefined ? 'inachevée' : duree(g);
+      cap.append(d);
+    }
+    fig.append(cap);
+    mur.append(fig);
+  }
 }
 
 $('paisible').addEventListener('click', () => { if (state === 'titre') startGame('paisible'); });
@@ -377,7 +428,28 @@ function handleEvents(events) {
         audio.hurt();
         pop(ui.vies);
         break;
-      case 'death': audio.death(); gameOver(); break;
+      case 'death':
+        // les vignettes en attente sont prises tout de suite, avant que le Blanc ne recouvre l'écran ;
+        // la toile en cours, si elle n'était pas achevée, est accrochée telle quelle
+        for (const c of captures) c.at = 0;
+        if (!galerie[world.tabIndex]) {
+          galerie[world.tabIndex] = {};
+          captures.push({ index: world.tabIndex, at: 0 });
+        }
+        audio.death(); gameOver();
+        break;
+      case 'acheve':
+        addShock(world.view.x, world.view.y, tableau(e.index).shock, 1);
+        addShock(world.view.x, world.view.y, SHOCK_GOLD, 0.7, 0.14);
+        flash = 1; aberrPulse = 0.7; cam.punchV += 6;
+        audio.acheve();
+        if (state === 'jeu') {
+          galerie[e.index] = { secs: e.secs, passages: e.passages };
+          captures.push({ index: e.index, at: performance.now() + 1300 });   // le temps que la toile s'épanouisse
+          showCartel(e.index, 'Toile achevée', duree(e), 3600);
+          pop(ui.peinte);
+        }
+        break;
       case 'finale':
         if (state === 'jeu') { flash = 1; audio.finale(); gameOver(true); }
         else toMenu();                  // à l'accueil, la démonstration repart du premier tableau
@@ -392,10 +464,9 @@ function handleEvents(events) {
         break;
       case 'graceEnd': audio.grace(false); break;
       case 'gate':
-        if (state === 'jeu') showCartel(e.index);
+        if (state === 'jeu') showToile(e.index);
         flash = 0.8; aberrPulse = 0.6;
         audio.gate();
-        if (state === 'jeu') buildHud();
         break;
       case 'bump': audio.bump(e.note); cam.shake = 0.3; aberrPulse = Math.max(aberrPulse, 0.4); break;
       case 'pad': audio.pad(); cam.punchV += 4; break;
@@ -403,8 +474,6 @@ function handleEvents(events) {
       case 'swirl':
       case 'shaft': audio.whoosh(); break;
       case 'blotPop': audio.blot(); cam.shake = 0.4; break;
-      case 'defi': audio.defi(); if (ui.defis.children[e.index]) pop(ui.defis.children[e.index]); break;
-      case 'defiAll': audio.defiAll(); pop(ui.ailes); break;
     }
   }
 }
@@ -430,7 +499,7 @@ function frame(now) {
 
   audio.update(dtReal, {
     altitude: v.y, speed: v.speed, vy: v.vy, ground: v.ground, hold: world.hold,
-    music: tableau(world.tabIndex).music, progress: (world.player.x / TABLEAU_LEN) % 1, fever: Math.max(world.fever, world.grace > 0 ? 1 : 0),
+    music: tableau(world.tabIndex).music, progress: world.progress, elan: world.elan, fever: Math.max(world.fever, world.grace > 0 ? 1 : 0),
     danger: survie && world.playing && world.lives === 1,
     blanc: survie && world.playing ? clamp(1 - (world.player.x - world.blancX) / 60, 0, 1) : 0,
     alive: world.alive,
@@ -454,6 +523,14 @@ function frame(now) {
   pu.uBlanc.value.set(0.5 + (world.blancX - cam.x) / (2 * cam.halfW), survie || world.finished ? 1 : 0);
   bloom.strength = 0.6 + 0.3 * aberrPulse + 0.25 * world.uniforms.uGrace.value;
 
+  if (captures.some((c) => now >= c.at)) {
+    // vignette : un rendu de plus, cette image-ci seulement, sans le voile rouge des blessures
+    const hurt = pu.uHurt.value, danger = pu.uDanger.value;
+    pu.uHurt.value = 0; pu.uDanger.value = 0;
+    composer.render();
+    takeCaptures(now);
+    pu.uHurt.value = hurt; pu.uDanger.value = danger;
+  }
   composer.render();
 }
 

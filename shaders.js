@@ -146,6 +146,29 @@ float seamMask(float lx, float wy){
 }
 `;
 
+// La toile à peindre : là où le pinceau n'est pas passé, il ne reste que l'esquisse à la sépia.
+const PAINT = /* glsl */ `
+uniform sampler2D uPaint;   // masque de peinture de la toile en cours (0 esquisse, 1 couleur)
+uniform vec4 uPaintMap;     // (abscisse de la caméra sur la boucle, 1/longueur de la boucle, bas du masque relatif à la caméra, 1/hauteur)
+uniform vec4 uPaintSide;    // côté A : (suit le masque, valeur fixe) ; côté B : (suit le masque, valeur fixe)
+
+// rel : point où lire le masque, at : point dessiné (tous deux relatifs à la caméra) ;
+// m : 0 côté A de la frontière, 1 côté B
+vec3 peindre(vec3 col, vec2 rel, vec2 at, float m){
+  float k = texture2D(uPaint, vec2(uPaintMap.x + rel.x*uPaintMap.y, (rel.y - uPaintMap.z)*uPaintMap.w)).r;
+  float p = mix(mix(uPaintSide.y, k, uPaintSide.x), mix(uPaintSide.w, k, uPaintSide.z), m);
+  if(p > 0.995) return col;
+  // la touche s'arrête en poils de pinceau, pas en dégradé
+  vec2 w = at + uCamTex;
+  float n = 0.55*snoise(w*0.33) + 0.3*snoise(w*1.1 + 7.0) + 0.15*snoise(w*3.7);
+  float t = smoothstep(0.42, 0.58, p + 0.28*n);
+  // esquisse : lavis sépia sur papier teinté, le dessin reste et la couleur manque
+  vec3 sk = mix(vec3(0.84,0.78,0.67), vec3(0.36,0.26,0.17), smoothstep(0.95, 0.10, luma(col) + 0.04*snoise(w*2.3))*0.8);
+  // liseré humide au bord de la touche
+  return mix(sk, col, t)*(1.0 - 0.6*t*(1.0 - t));
+}
+`;
+
 /* -------------------------------------------------------------------------- */
 /*  CIEL + PLANS LOINTAINS                                                     */
 /* -------------------------------------------------------------------------- */
@@ -159,7 +182,7 @@ void main(){
 }
 `;
 
-export const SKY_FRAG = UNIFORMS + NOISE + MORPH + DECOR_COMMON + /* glsl */ `
+export const SKY_FRAG = UNIFORMS + NOISE + MORPH + PAINT + DECOR_COMMON + /* glsl */ `
 varying vec2 vLocal;
 
 /* ------------------------------ MONET ------------------------------------ */
@@ -622,6 +645,7 @@ void main(){
   if(g1.x > 0.001) col = mix(col, layerColor(1, q1, g1), g1.x);
   if(g2.x > 0.001) col = mix(col, layerColor(2, q2, g2), g2.x);
 
+  col = peindre(col, vLocal, vLocal, gM);
   gl_FragColor = vec4(col, 1.0);
 }
 `;
@@ -658,7 +682,7 @@ export const OCCLUDER_FRAG = /* glsl */ `
 void main(){ gl_FragColor = vec4(0.0); }
 `;
 
-export const TERRAIN_FRAG = UNIFORMS + NOISE + MORPH + DECOR_COMMON + /* glsl */ `
+export const TERRAIN_FRAG = UNIFORMS + NOISE + MORPH + PAINT + DECOR_COMMON + /* glsl */ `
 varying float vX;
 varying vec3 vData;
 varying vec2 vRel;
@@ -860,6 +884,9 @@ void main(){
   float spray = 0.0;
   if(wH > 0.001 && d2 < 0.0) spray = hokSpray(vec2(vX, d2), hn)*wH;
 
+  // la vague prend la peinture de sa surface, qui s'y enfonce en coulures irrégulières
+  float dd = max(dep, 0.0);
+  col = peindre(col, vec2(vRel.x + 2.4*snoise(vec2(vX*0.11, dd*0.3))*smoothstep(0.0, 3.0, dd), vRel.y + dd), vRel, m);
   col = mix(vec3(0.96,0.93,0.84), col, body);
   gl_FragColor = vec4(col, max(body, spray));
 }

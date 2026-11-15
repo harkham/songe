@@ -1,9 +1,9 @@
-// tableaux.js — Le voyage : une suite d'hommages à des peintres, traversés sans jamais revenir
-// en arrière. Chaque tableau définit son décor (style de shader), sa houle, ses pigments,
-// son atmosphère et sa couleur harmonique. Après les toiles composées à la main vient un
-// dernier « dripping », engendré à partir de son numéro ; passé son cadre, le voyage s'achève.
+// tableaux.js — Le voyage : une suite d'hommages à des peintres, peints l'un après l'autre sans
+// jamais revenir sur une toile achevée. Chaque tableau définit son décor (style de shader), sa
+// houle, ses pigments, son atmosphère et sa couleur harmonique. Après les toiles composées à la
+// main vient un dernier « dripping », engendré à partir de son numéro ; passé son cadre, le
+// voyage s'achève.
 
-export const TABLEAU_LEN = 1560;      // distance d'un tableau
 export const TABLEAU_COUNT = 12;      // le voyage a une fin : onze hommages composés, puis un dripping
 
 // Règles de jeu (champ « regles ») : chaque peintre change la façon de jouer.
@@ -221,8 +221,6 @@ export function tableau(i) {
   }
   return t;
 }
-
-export const tableauIndex = (x) => Math.floor(Math.max(0, x) / TABLEAU_LEN);
 
 export function romain(n) {
   const map = [[1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'], [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'], [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I']];
