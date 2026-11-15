@@ -18,7 +18,6 @@ export class AudioEngine {
     this.pulseQueue = [];
     this.music = null;           // { chords, scale, density } du tableau courant
     this.danger = false;
-    this.graceOn = false;
     this.chordIdx = 0;
     this.stepIdx = 0;
     this.nextStep = 0;
@@ -38,7 +37,6 @@ export class AudioEngine {
       this.ctx.resume();
       this.master.gain.cancelScheduledValues(t);
       this.master.gain.setTargetAtTime(0.85, t, 0.4);
-      this.graceOn = false;
       this._setMusic(music);
       return;
     }
@@ -352,7 +350,6 @@ export class AudioEngine {
     const now = this.ctx.currentTime, sc = this.music.scale;
     for (let i = 0; i < 7; i++) this._bell(sc[sc.length - 1 - i] - (i > 3 ? 12 : 0), now + 0.1 + i * 0.17, 0.14, 2.6, 0.8);
     this._thump(now, 120, 30, 0.6, 1.2);
-    this.graceOn = false;
     this.master.gain.setTargetAtTime(0.28, now, 0.9);
   }
 
@@ -361,7 +358,6 @@ export class AudioEngine {
     if (!this.ctx) return;
     this.gate();
     this.defiAll();
-    this.graceOn = false;
     this.master.gain.setTargetAtTime(0.28, this.ctx.currentTime, 1.6);
   }
 
@@ -385,21 +381,6 @@ export class AudioEngine {
     this._bell(sc[4], now, 0.12, 1.1, 1.0);
     this._bell(sc[6], now + 0.06, 0.09, 1.1, 1.0);
     this._visualPulse(now);
-  }
-
-  // État de grâce : la gamme entière s'élance
-  grace(on) {
-    if (!this.ctx) return;
-    this.graceOn = on;
-    const now = this.ctx.currentTime, sc = this.music.scale;
-    if (on) {
-      for (let i = 0; i < sc.length; i++) this._bell(sc[i], now + i * 0.045, 0.13, 2.0, 1.5);
-      this._thump(now, 90, 40, 0.4, 0.5);
-      this._noiseBurst(now, 0.9, 600, 6000, 0.1, 0.5);
-    } else {
-      this._bell(sc[2], now, 0.1, 1.6, 0.7);
-      this._bell(sc[0], now + 0.12, 0.1, 2.0, 0.7);
-    }
   }
 
   // Passage d'un cadre : gong
@@ -480,7 +461,7 @@ export class AudioEngine {
     // nappe : le filtre s'ouvre avec l'altitude, et peu à peu au fil de la toile
     const alt = clamp(s.altitude / 70, 0, 1);
     this.padFilter.frequency.setTargetAtTime(
-      (280 * Math.pow(2, alt * 2.9) + s.speed * 4) * (0.8 + 0.4 * this.arc) * (this.graceOn ? 1.6 : 1), now, 0.18);
+      (280 * Math.pow(2, alt * 2.9) + s.speed * 4) * (0.8 + 0.4 * this.arc), now, 0.18);
     this.airGain.gain.setTargetAtTime(clamp((s.altitude - 28) / 50, 0, 1) * 0.9, now, 0.5);
 
     // vent : hauteur et volume suivent la vitesse ; le plongeon l'assombrit et le gonfle
@@ -545,12 +526,6 @@ export class AudioEngine {
     if (this.danger && i % 4 === 0) {
       this._thump(when, 58, 38, 0.30, 0.20);
       this._thump(when + STEP * 0.75, 52, 36, 0.20, 0.18);
-    }
-    // état de grâce : la gamme ruisselle à chaque croche
-    if (this.graceOn) {
-      const sc = m.scale;
-      this._bell(sc[(i * 3) % sc.length] - (i % 2 ? 12 : 0), when, 0.06, 0.7, 1.4);
-      this._visualPulse(when);
     }
     if (Math.random() < p) {
       // registre : grave et feutré d'abord, plus scintillant à l'approche du cadre

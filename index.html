@@ -106,9 +106,6 @@
     .aile.pleine { background: linear-gradient(90deg, #fff6dd, #ffd27a); box-shadow: 0 0 12px rgba(255, 214, 130, .75); }
 
     #score { font: 300 clamp(1.3rem, 2.6vw, 2rem)/1 var(--serif); letter-spacing: .1em; font-variant-numeric: tabular-nums; }
-    #score small { font: italic 400 .6em/1 var(--serif); margin-left: .5em; color: var(--or); opacity: 0; transition: opacity .3s; }
-    #score.double small { opacity: 1; }
-    #score.double { color: var(--or); text-shadow: 0 0 18px rgba(255, 200, 100, .8); }
     #distance { font: italic 400 clamp(1.1rem, 2vw, 1.5rem)/1 var(--serif); letter-spacing: .1em; font-variant-numeric: tabular-nums; }
 
     /* la toile en cours : part déjà peinte */
@@ -119,12 +116,6 @@
     #peinte span { min-width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
     #peinte.achevee { color: var(--or); text-shadow: 0 0 18px rgba(255, 200, 100, .8); }
     #peinte.achevee i { box-shadow: 0 0 14px rgba(255, 200, 100, .8); }
-
-    /* état de grâce : filet d'or en haut de la toile */
-    #grace { position: absolute; left: 50%; top: clamp(14px, 2.4vw, 30px); transform: translateX(-50%); width: min(30vw, 300px); height: 2px; background: rgba(246, 234, 210, .2); border-radius: 2px; }
-    #grace::after { content: ''; position: absolute; left: 50%; top: 0; height: 100%; width: var(--p, 0%); transform: translateX(-50%); background: linear-gradient(90deg, transparent, #ffd27a, #fff6dd, #ffd27a, transparent); transition: width .25s; }
-    #grace.active { height: 3px; }
-    #grace.active::after { box-shadow: 0 0 18px 3px rgba(255, 210, 120, .9); }
 
     .pop { animation: pop .55s cubic-bezier(.2, 1.6, .4, 1); }
     @keyframes pop { 0% { transform: scale(1); } 35% { transform: scale(1.45); } 100% { transform: scale(1); } }
@@ -210,9 +201,8 @@
       <div id="vies"></div>
       <div id="ailes"></div>
     </div>
-    <div id="grace"></div>
     <div class="droite">
-      <div id="score">0<small>× 2</small></div>
+      <div id="score">0</div>
       <div id="distance">0 m</div>
       <div id="peinte"><small>toile peinte</small><i></i><span id="peinte-pct">0 %</span></div>
     </div>

@@ -1,6 +1,6 @@
 // world.js — Le monde et ses règles : vagues de peinture, rubans suspendus, physique de
 // glisse, toile à peindre (masque de peinture, achèvement), objets propres à chaque peintre,
-// survie (vies, le Blanc), coup d'aile, élan et état de grâce, score. Tout est rendu
+// survie (vies, le Blanc), coup d'aile, élan, score. Tout est rendu
 // relativement à la caméra (origine flottante).
 
 import * as THREE from 'three';
@@ -26,9 +26,9 @@ const INK = [0.07, 0.04, 0.08];
 /* -------------------------------------------------------------------------- */
 
 // Une toile est un panorama qui boucle : on la retraverse tant qu'elle n'est pas achevée.
-// Les ondes tiennent un nombre entier de fois dans la boucle (61 ; 36,6 ; 21,5 ; 12,8 m).
-const LOOP = 732;
-const WAVE_K = [12, 20, 34, 57].map((n) => TAU * n / LOOP);
+// Les ondes tiennent un nombre entier de fois dans la boucle (61 ; 36,1 ; 21,7 ; 12,8 m).
+const LOOP = 976;
+const WAVE_K = [16, 27, 45, 76].map((n) => TAU * n / LOOP);
 const WAVE_PH = [0.4, 1.7, 4.1, 2.6];
 const _amp = [0, 0, 0, 0];
 
@@ -119,7 +119,6 @@ const hurtImpact = (tab) => Math.max(52, 62 - tab);
 const START_LIVES = 3, MAX_LIVES = 4;
 const INVULN = 2.4;
 const MAX_WINGS = 3, WING_COST = 4;      // lumières par coup d'aile
-const GRACE_TIME = 6.5, GRACE_SPEED = 46;
 const BLANC_START = 70, BLANC_MAX = 95;  // retard initial et retard maximal du Blanc
 const FINALE_SWEEP = 2.6;                // secondes que met le Blanc à recouvrir l'écran au terme du voyage
 
@@ -132,7 +131,7 @@ const TRAIL_MAX = 96;
 const MAX_PART = 1200;
 const MAX_ORBS = 300;
 const MAX_GADGETS = 64;
-const CHUNK = 122;         // une boucle = 6 tronçons
+const CHUNK = 122;         // une boucle = 8 tronçons
 const LOOP_CHUNKS = LOOP / CHUNK;
 
 // Masque de peinture de la toile en cours : la boucle en largeur, une bande d'altitude en hauteur
@@ -140,8 +139,8 @@ const PW = 1024, PH = 128;
 const PY0 = -14, PY1 = 58;             // altitudes couvertes par le masque
 const BAND = 42;                       // hauteur à peindre au-dessus de la vague ; plus haut, le ciel ne compte pas
 const SEUIL = 0.8;                     // part de la toile à peindre pour qu'elle s'achève
-const BRUSH = 9;                       // rayon du pinceau de l'esprit
-const BLEED = 0.45;                    // vitesse (m/s) à laquelle la peinture fraîche diffuse dans la toile
+const BRUSH = 10;                      // rayon du pinceau de l'esprit
+const BLEED = 0.3;                     // vitesse (m/s) à laquelle la peinture fraîche diffuse dans la toile
 const PAINT_PTS = 0.04;                // score par élément de toile peint
 const AVANCE = 260;                    // distance entre l'achèvement et le cadre suivant
 
@@ -209,7 +208,6 @@ export class World {
       uProgA: { value: 0 },
       uSeedA: { value: 0 },
       uSeedB: { value: 0 },
-      uGrace: { value: 0 },
       uFever: { value: 0 },
       uAlt: { value: 0 },
       uBands: { value: new THREE.Vector3() },
@@ -287,8 +285,7 @@ export class World {
     this.wings = 1;
     this.wingLights = 0;
     this.chain = 0;
-    this.graceMeter = 0;              // l'élan : il monte à chaque plongeon parfait, et s'accomplit en état de grâce
-    this.grace = 0;
+    this.elan = 0;                    // l'élan (0 à 1) : il monte à chaque plongeon parfait et retombe avec le temps
     this.catapulte = false;
 
     // voyage, toile en cours, score
@@ -323,10 +320,9 @@ export class World {
   }
 
   get playing() { return !this.autopilot && this.alive; }
-  get elan() { return this.grace > 0 ? 1 : this.graceMeter; }
   // avancée de la toile en cours : 1 quand elle est achevée
   get progress() { return this.done ? 1 : Math.min(1, this.toPainted / (this.toTotal * SEUIL)); }
-  get vulnerable() { return this.mode === 'survie' && this.playing && this.invuln <= 0 && this.grace <= 0; }
+  get vulnerable() { return this.mode === 'survie' && this.playing && this.invuln <= 0; }
 
   /* ------------------------------ construction --------------------------- */
 
@@ -562,7 +558,7 @@ export class World {
     this.events.push({ type: 'pad', x: p.x, y: p.y });
   }
 
-  _gain(pts) { if (this.playing) this.score += pts * (this.grace > 0 ? 2 : 1); }
+  _gain(pts) { if (this.playing) this.score += pts; }
 
   /* ------------------------------- peinture ------------------------------ */
 
@@ -680,24 +676,14 @@ export class World {
     this.paintDirty = true;
   }
 
-  _addGrace(v) {
-    if (!this.playing || this.grace > 0) return;
-    this.graceMeter = Math.min(1, this.graceMeter + v);
-    if (this.graceMeter >= 1) {
-      // état de grâce : vitesse, invulnérabilité, score doublé
-      this.grace = GRACE_TIME;
-      const p = this.player;
-      if (p.surf) p.s = Math.max(p.s, GRACE_SPEED); else p.vx = Math.max(p.vx, GRACE_SPEED * 0.9);
-      this.events.push({ type: 'grace' });
-    }
-  }
+  _addElan(v) { if (this.playing) this.elan = Math.min(1, this.elan + v); }
 
   _hurt(cause) {
     const p = this.player;
     this.lives--;
     this.invuln = INVULN;
     this.chain = 0;
-    this.graceMeter = 0;
+    this.elan = 0;
     this.squash = 1;
     this.events.push({ type: 'hurt', cause, lives: this.lives, x: p.x, y: p.y });
     for (let i = 0; i < 40; i++) {
@@ -750,7 +736,7 @@ export class World {
         p.x = g.x + nx * R; p.y = g.y + ny * R - 0.6;
         g.cd = 0.3; g.flash = 1;
         this._gain(25);
-        this._addGrace(0.1);
+        this._addElan(0.1);
         this._splash(g.x, g.y, 15);
         this.events.push({ type: 'bump', x: g.x, y: g.y, note: g.note });
 
@@ -765,7 +751,7 @@ export class World {
         }
         g.cd = 0.5; g.flash = 1;
         this._gain(20);
-        this._addGrace(0.12);
+        this._addElan(0.12);
         this._splash(g.x, g.y, 15);
         this.events.push({ type: 'boost', x: g.x, y: g.y });
 
@@ -778,10 +764,7 @@ export class World {
           this._spawn(g.x, g.y, Math.cos(a) * sp + p.vx * 0.3, Math.sin(a) * sp, 0.5 + Math.random() * 0.7,
             0.2 + Math.random() * 0.45, INK, 0.95, 0, 24, 0.8);
         }
-        if (this.grace > 0) {
-          this._gain(50);                    // en état de grâce, l'esprit traverse l'encre
-          this.events.push({ type: 'blotPop', x: g.x, y: g.y });
-        } else if (this.vulnerable) {
+        if (this.vulnerable) {
           this._hurt('tache');
         } else if (this.invuln <= 0) {
           // sans enjeu de vie, l'encre englue : on perd son élan
@@ -835,9 +818,7 @@ export class World {
       const tx = inv, ty = sl * inv;
       const g = G * (hold ? DIVE_GROUND : LIGHT_GROUND);   // lourd en plongeon, léger relâché
       p.s -= g * ty * dt;                         // la pente donne ou reprend l'élan
-      if (this.grace > 0) {
-        if (p.s < GRACE_SPEED) p.s += 40 * dt;    // l'état de grâce emporte tout
-      } else if (s.isGround) {
+      if (s.isGround) {
         p.s -= p.s * 0.045 * dt;                  // frottement de la peinture
         if (p.s < CRUISE) p.s += 12 * dt;         // le courant de la toile porte l'esprit
       } else if (p.s < RAIL) {
@@ -893,11 +874,11 @@ export class World {
         this.stats.perfects++;
         this.stats.bestChain = Math.max(this.stats.bestChain, this.chain);
         this._gain(100 * Math.min(this.chain, 5));
-        this._addGrace(0.4);
-        this._splash(p.x, p.y + 2, 24 + 2 * Math.min(this.chain, 5));
+        this._addElan(0.4);
+        this._splash(p.x, p.y + 2, 11 + Math.min(this.chain, 5));
       } else if (p.air > 0.6 && align < 0.75) {
         this.chain = 0;                 // la série s'arrête, et l'élan retombe d'un palier
-        if (this.grace <= 0) this.graceMeter = Math.max(0, this.graceMeter - 0.34);
+        this.elan = Math.max(0, this.elan - 0.34);
       }
       // plongeon parfait : toute la vitesse est conservée, et la surface en rend davantage
       p.s = clamp(perfect ? sp + 4 + Math.min(this.chain, 5) : vt, MIN_S, MAX_S);
@@ -988,11 +969,11 @@ export class World {
   _emit(dt, cam) {
     const p = this.player, v = this.view;
     if (this.alive) {
-      // poussière d'or et embruns de pigment dans le sillage ; la grâce les décuple
-      this.emitAcc += dt * (10 + v.speed * (p.surf ? 1.6 : 0.7)) * (this.grace > 0 ? 2.2 : 1);
+      // poussière d'or et embruns de pigment dans le sillage
+      this.emitAcc += dt * (10 + v.speed * (p.surf ? 1.6 : 0.7));
       while (this.emitAcc >= 1) {
         this.emitAcc -= 1;
-        if (p.surf && Math.random() < 0.6 && this.grace <= 0) {
+        if (p.surf && Math.random() < 0.6) {
           this._spawn(v.x - Math.random() * 0.6, v.y + 0.1, p.vx * (0.25 + Math.random() * 0.3), 2 + Math.random() * (3 + v.speed * 0.16),
             0.4 + Math.random() * 0.5, 0.1 + Math.random() * 0.2, this._pigment(), 0.9, 0, 30, 0.5);
         } else {
@@ -1235,7 +1216,7 @@ export class World {
     // l'esprit peint là où il passe ; plus son élan est grand, plus la touche est large
     if (this.alive && !this.finished) {
       this.toileT += dt;
-      this._dab(v.cx, v.cy, BRUSH * (1 + 0.8 * this.elan));
+      this._dab(v.cx, v.cy, BRUSH * (1 + 0.35 * this.elan));
       this.bleedT += dt;
       if (!this.done && this.bleedT >= 0.05) { this._bleed(this.bleedT); this.bleedT = 0; }
     }
@@ -1301,7 +1282,6 @@ export class World {
       this._gain(250);
       this.finished = true;
       this.autopilot = true;
-      this.grace = 0;
       this.events.push({ type: 'finale' });
       return;
     }
@@ -1318,24 +1298,14 @@ export class World {
 
     if (this.playing) this.stats.maxAlt = Math.max(this.stats.maxAlt, p.y);
 
-    if (this.grace > 0) {
-      this.grace -= dt;
-      if (this.grace <= 0) {
-        this.grace = 0;
-        this.graceMeter = 0;
-        this.chain = 0;
-        this.events.push({ type: 'graceEnd' });
-      }
-    } else if (this.graceMeter > 0) {
-      this.graceMeter = Math.max(0, this.graceMeter - dt * 0.012);
-    }
+    if (this.elan > 0) this.elan = Math.max(0, this.elan - dt * 0.05);
 
     // le Blanc : la toile vierge remonte derrière l'esprit et ronge la peinture
     if (this.mode === 'survie' && this.playing) {
-      const speed = Math.min(31, 17 + 1.1 * this.tabIndex) * (this.grace > 0 ? 0.5 : 1);
+      const speed = Math.min(31, 17 + 1.1 * this.tabIndex);
       this.blancX = Math.max(this.blancX + speed * dt, p.x - BLANC_MAX);
       if (this.blancX >= p.x - 1) {
-        if (this.invuln <= 0 && this.grace <= 0) {
+        if (this.invuln <= 0) {
           this._hurt('blanc');
           this.blancX = p.x - 55;
           if (p.surf) p.s = Math.max(p.s, 30); else p.vx = Math.max(p.vx, 30);
@@ -1377,7 +1347,6 @@ export class World {
     u.uBaseH.value = cam.baseH;
     u.uAspect.value = cam.aspect;
     u.uFever.value = this.fever;
-    u.uGrace.value += ((this.grace > 0 ? 1 : 0) - u.uGrace.value) * 0.12;
     u.uAlt.value = this.altF;
     u.uBands.value.set(audio.bands[0], audio.bands[1], audio.bands[2]);
     u.uPulse.value = audio.pulse;

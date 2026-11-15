@@ -43,7 +43,6 @@ const postMat = new THREE.ShaderMaterial({
     uFlash: { value: 0 },
     uHurt: { value: 0 },
     uDanger: { value: 0 },
-    uGrace: { value: 0 },
     uBlanc: { value: new THREE.Vector2(-1, 0) },
     uShock: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
     uShockCol: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
@@ -171,7 +170,7 @@ let state = 'titre';            // 'titre' | 'jeu' | 'fin'
 const ui = {
   accueil: $('accueil'), hud: $('hud'), vies: $('vies'), ailes: $('ailes'),
   score: $('score'), distance: $('distance'), peinte: $('peinte'), peintePct: $('peinte-pct'),
-  grace: $('grace'), cartel: $('cartel'), fin: $('fin'), voile: $('voile'),
+  cartel: $('cartel'), fin: $('fin'), voile: $('voile'),
 };
 const shown = {};               // dernier état écrit dans le DOM (évite les écritures inutiles)
 
@@ -194,11 +193,7 @@ function updateHud() {
     [...ui.ailes.children].forEach((el, i) => el.style.setProperty('--p', i === world.wings ? Math.round(100 * n / 4) + '%' : '0%'));
   });
   set('score', Math.floor(world.score), (n) => { ui.score.firstChild.textContent = n.toLocaleString('fr-FR'); });
-  set('x2', world.grace > 0, (on) => ui.score.classList.toggle('double', on));
   set('distance', Math.floor(world.player.x), (n) => { ui.distance.textContent = `${n.toLocaleString('fr-FR')} m`; });
-  const g = world.grace > 0 ? world.grace / 6.5 : world.graceMeter;
-  set('grace', Math.round(g * 100), (p) => ui.grace.style.setProperty('--p', p + '%'));
-  set('enGrace', world.grace > 0, (on) => ui.grace.classList.toggle('active', on));
   set('peinte', Math.floor(100 * world.progress), (p) => {
     ui.peinte.style.setProperty('--p', p + '%');
     ui.peinte.classList.toggle('achevee', p >= 100);
@@ -457,12 +452,6 @@ function handleEvents(events) {
       case 'life': audio.life(); pop(ui.vies); break;
       case 'wing': audio.wing(); pop(ui.ailes); break;
       case 'flap': audio.flap(); cam.punchV += 3; break;
-      case 'grace':
-        addShock(world.view.x, world.view.y, SHOCK_GOLD, 1);
-        flash = 1; aberrPulse = 0.8; cam.punchV += 7;
-        audio.grace(true);
-        break;
-      case 'graceEnd': audio.grace(false); break;
       case 'gate':
         if (state === 'jeu') showToile(e.index);
         flash = 0.8; aberrPulse = 0.6;
@@ -499,7 +488,7 @@ function frame(now) {
 
   audio.update(dtReal, {
     altitude: v.y, speed: v.speed, vy: v.vy, ground: v.ground, hold: world.hold,
-    music: tableau(world.tabIndex).music, progress: world.progress, elan: world.elan, fever: Math.max(world.fever, world.grace > 0 ? 1 : 0),
+    music: tableau(world.tabIndex).music, progress: world.progress, elan: world.elan, fever: world.fever,
     danger: survie && world.playing && world.lives === 1,
     blanc: survie && world.playing ? clamp(1 - (world.player.x - world.blancX) / 60, 0, 1) : 0,
     alive: world.alive,
@@ -519,9 +508,8 @@ function frame(now) {
   pu.uFlash.value = flash;
   pu.uHurt.value = hurtFx;
   pu.uDanger.value = survie && world.playing && world.lives === 1 ? 0.6 + 0.4 * Math.sin(now / 1000 * 4.2) : 0;
-  pu.uGrace.value = world.uniforms.uGrace.value;
   pu.uBlanc.value.set(0.5 + (world.blancX - cam.x) / (2 * cam.halfW), survie || world.finished ? 1 : 0);
-  bloom.strength = 0.6 + 0.3 * aberrPulse + 0.25 * world.uniforms.uGrace.value;
+  bloom.strength = 0.6 + 0.3 * aberrPulse;
 
   if (captures.some((c) => now >= c.at)) {
     // vignette : un rendu de plus, cette image-ci seulement, sans le voile rouge des blessures

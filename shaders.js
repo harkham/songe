@@ -25,7 +25,6 @@ uniform float uSeamOn;    // 1 quand la frontière est à l'écran
 uniform float uProgA;     // progression dans le tableau courant (0..1)
 uniform float uSeedA;     // graines des tableaux engendrés
 uniform float uSeedB;
-uniform float uGrace;     // état de grâce (0..1)
 uniform float uFever;     // synesthésie de vitesse (0..1)
 uniform float uAlt;       // stratosphère (0..1)
 uniform vec3  uBands;     // énergie audio grave / médium / aigu
@@ -620,7 +619,7 @@ void main(){
 
     // formes synesthésiques : tableau de Kandinsky, ou ivresse de vitesse partout ailleurs
     float wK = ((uStyleA == 3) ? (1.0 - m) : 0.0) + ((uStyleB == 3) ? m : 0.0);
-    float kw = max(wK, max(uFever, uGrace)*0.9);
+    float kw = max(wK, uFever*0.9);
     if(kw > 0.01){
       vec4 ks = kandShapes(q);
       col = col*(1.0 - ks.a*kw) + ks.rgb*kw;
@@ -869,7 +868,7 @@ void main(){
   }
 
   // ivresse de vitesse : la géométrie contamine la vague
-  float fev = max(uFever, uGrace);
+  float fev = uFever;
   if(fev > 0.01 && uStyleA != 3){
     float veil = smoothstep(0.25,0.75, 0.5 + 0.5*snoise(vec2(vX*0.07 - uTime*0.4, dep*0.3)));
     col = mix(col, terrKandinsky(p, hn), fev*0.55*veil);
@@ -1316,7 +1315,6 @@ uniform float uAberr;
 uniform float uFlash;
 uniform float uHurt;          // blessure : la couleur se retire
 uniform float uDanger;        // dernière vie : le bord saigne
-uniform float uGrace;         // état de grâce : tout vire à l'or
 uniform vec2  uBlanc;         // (x écran du front de toile vierge, actif)
 uniform vec4  uShock[4];      // (centre uv, rayon, force)
 uniform vec3  uShockCol[4];
@@ -1357,9 +1355,6 @@ void main(){
   // --- épaule douce des hautes lumières
   vec3 over = max(col - 0.78, 0.0);
   col = min(col, 0.78) + 0.22*tanh(over/0.22);
-
-  // --- état de grâce : lumière d'or
-  col = mix(col, col*vec3(1.14,1.02,0.78) + vec3(0.07,0.045,0.0), uGrace*0.65);
 
   // --- vignettage organique (bords irréguliers, teinte sépia)
   vec2 vc = (vUv - 0.5)*vec2(1.05,1.25);
