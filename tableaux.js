@@ -5,6 +5,15 @@
 
 export const TABLEAU_LEN = 1200;      // distance d'un tableau
 
+// Règles de jeu (champ « regles ») : chaque peintre change la façon de jouer.
+//   pad       : fleurs-trampolines posées sur la vague
+//   bumper    : formes flottantes sur lesquelles on rebondit (up : toujours vers le haut)
+//   swirl     : tourbillons qui aspirent puis projettent
+//   shaft     : colonnes d'air ascendant
+//   boost     : flèches qui relancent dans leur direction
+//   blot      : taches d'encre à éviter
+//   catapulte : les crêtes projettent plus haut
+
 // Identifiants de style, partagés avec les shaders
 export const STYLE = {
   MONET: 0, VAN_GOGH: 1, HOKUSAI: 2, KANDINSKY: 3,
@@ -16,6 +25,7 @@ const POLLEN = { rate: 5, kind: 0, colors: null, vx: [-3, -1], vy: [-0.5, 0.7], 
 const COMPOSES = [
   {
     titre: 'Jardin d’eau', peintre: 'Claude Monet', technique: 'huile sur toile', style: STYLE.MONET,
+    regles: [{ t: 'pad', skin: 0 }],
     waves: [2.1, 2.3, 0.9, 0.22],
     palette: [[1.0, 0.86, 0.70], [0.72, 0.86, 0.84], [0.80, 0.70, 0.92], [1.0, 0.70, 0.78]],
     shock: [1.0, 0.50, 0.66],
@@ -27,6 +37,7 @@ const COMPOSES = [
   },
   {
     titre: 'Sous-bois d’or', peintre: 'Gustav Klimt', technique: 'huile et feuille d’or', style: STYLE.KLIMT,
+    regles: [{ t: 'bumper', skin: 1 }],
     waves: [2.3, 2.4, 1.1, 0.25],
     palette: [[0.86, 0.25, 0.10], [0.96, 0.52, 0.10], [1.0, 0.78, 0.18], [0.58, 0.20, 0.10]],
     shock: [1.0, 0.72, 0.18],
@@ -39,6 +50,7 @@ const COMPOSES = [
   },
   {
     titre: 'Nuit tourbillonnante', peintre: 'Vincent van Gogh', technique: 'huile en empâtements', style: STYLE.VAN_GOGH,
+    regles: [{ t: 'swirl' }],
     waves: [2.5, 2.6, 1.3, 0.28],
     palette: [[1.0, 0.80, 0.16], [0.20, 0.42, 0.80], [0.85, 0.90, 0.70], [0.10, 0.25, 0.55]],
     shock: [1.0, 0.82, 0.18],
@@ -50,6 +62,7 @@ const COMPOSES = [
   },
   {
     titre: 'Dimanche en pointillés', peintre: 'Georges Seurat', technique: 'pointillisme', style: STYLE.SEURAT,
+    regles: [{ t: 'bumper', skin: 2, up: true }],
     waves: [2.4, 2.0, 1.0, 0.22],
     palette: [[0.98, 0.84, 0.36], [0.46, 0.68, 0.36], [0.42, 0.36, 0.70], [0.95, 0.52, 0.30]],
     shock: [0.98, 0.62, 0.22],
@@ -61,6 +74,7 @@ const COMPOSES = [
   },
   {
     titre: 'La grande vague', peintre: 'Katsushika Hokusai', technique: 'estampe ukiyo-e', style: STYLE.HOKUSAI,
+    regles: [{ t: 'catapulte' }],
     waves: [5.4, 2.7, 0.8, 0.18],
     palette: [[0.96, 0.93, 0.85], [0.20, 0.34, 0.60], [0.75, 0.82, 0.84], [0.10, 0.18, 0.40]],
     shock: [0.97, 0.95, 0.88],
@@ -72,6 +86,7 @@ const COMPOSES = [
   },
   {
     titre: 'Ciel de feu', peintre: 'Edvard Munch', technique: 'tempera et pastel', style: STYLE.MUNCH,
+    regles: [{ t: 'blot' }],
     waves: [3.2, 3.0, 1.2, 0.2],
     palette: [[0.88, 0.24, 0.10], [0.97, 0.52, 0.12], [0.99, 0.78, 0.30], [0.10, 0.16, 0.34]],
     shock: [1.0, 0.40, 0.12],
@@ -83,6 +98,7 @@ const COMPOSES = [
   },
   {
     titre: 'Composition sonore', peintre: 'Vassily Kandinsky', technique: 'abstraction géométrique', style: STYLE.KANDINSKY,
+    regles: [{ t: 'bumper', skin: 0 }],
     waves: [2.0, 3.3, 1.5, 0.20],
     palette: [[0.86, 0.18, 0.13], [0.98, 0.80, 0.12], [0.12, 0.24, 0.62], [0.07, 0.06, 0.08]],
     shock: [0.90, 0.20, 0.14],
@@ -94,6 +110,7 @@ const COMPOSES = [
   },
   {
     titre: 'Lumière et tempête', peintre: 'J. M. W. Turner', technique: 'huile, glacis frottés', style: STYLE.TURNER,
+    regles: [{ t: 'shaft' }, { t: 'blot' }],
     waves: [3.8, 2.6, 1.3, 0.25],
     palette: [[1.0, 0.86, 0.52], [0.95, 0.60, 0.32], [0.97, 0.94, 0.86], [0.36, 0.40, 0.42]],
     shock: [1.0, 0.82, 0.42],
@@ -106,6 +123,7 @@ const COMPOSES = [
   },
   {
     titre: 'Papiers découpés', peintre: 'Henri Matisse', technique: 'gouaches découpées', style: STYLE.MATISSE,
+    regles: [{ t: 'bumper', skin: 3, up: true }],
     waves: [2.2, 3.1, 1.5, 0.22],
     palette: [[0.96, 0.52, 0.10], [0.10, 0.56, 0.34], [0.88, 0.20, 0.46], [0.98, 0.82, 0.16]],
     shock: [0.98, 0.82, 0.16],
@@ -118,6 +136,7 @@ const COMPOSES = [
   },
   {
     titre: 'Cité de carreaux', peintre: 'Paul Klee', technique: 'mosaïque de couleurs', style: STYLE.KLEE,
+    regles: [{ t: 'boost' }],
     waves: [2.6, 3.0, 1.6, 0.25],
     palette: [[0.93, 0.50, 0.16], [0.80, 0.22, 0.16], [0.90, 0.72, 0.30], [0.20, 0.36, 0.66]],
     shock: [1.0, 0.50, 0.16],
@@ -129,6 +148,7 @@ const COMPOSES = [
   },
   {
     titre: 'Paravent d’or', peintre: 'Ogata Kōrin', technique: 'encre et or sur paravent', style: STYLE.KORIN,
+    regles: [{ t: 'pad', skin: 1 }, { t: 'swirl' }],
     waves: [4.4, 2.6, 1.2, 0.20],
     palette: [[0.96, 0.94, 0.90], [0.84, 0.16, 0.20], [1.0, 0.78, 0.32], [0.98, 0.72, 0.76]],
     shock: [0.96, 0.94, 0.90],
@@ -171,6 +191,8 @@ function dripping(i) {
     waves: [2 + 2.6 * r(), 2 + 1.6 * r(), 0.8 + 0.9 * r(), 0.2],
     palette: [0.1, 0.35, 0.6, 0.85].map((t) => seedPal(t, seed)),
     shock: seedPal(0.5, seed),
+    // chaque dripping mêle les taches d'encre à une règle tirée au sort
+    regles: [{ t: 'blot' }, [{ t: 'swirl' }, { t: 'boost' }, { t: 'bumper', skin: 0 }, { t: 'shaft' }][(r() * 4) | 0]],
     ambient: POLLEN,
     music: {
       chords: base.chords.map((c) => c.map((n) => n + tr)),

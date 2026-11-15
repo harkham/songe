@@ -1,46 +1,24 @@
-// world.js — Le monde : vagues de peinture, rubans suspendus, physique de glisse,
-// esprit, sillage, lucioles, particules. Tout est rendu relativement à la caméra
-// (origine flottante) pour rester net à n'importe quelle distance parcourue.
+// world.js — Le monde et ses règles : vagues de peinture, rubans suspendus, physique de
+// glisse, objets propres à chaque peintre, survie (vies, le Blanc), coup d'aile, état de
+// grâce, score et défis. Tout est rendu relativement à la caméra (origine flottante).
 
 import * as THREE from 'three';
 import {
   SKY_VERT, SKY_FRAG, TERRAIN_VERT, TERRAIN_FRAG, OCCLUDER_VERT, OCCLUDER_FRAG,
-  RIBBON_VERT, RIBBON_FRAG, SPIRIT_VERT, SPIRIT_FRAG, TRAIL_VERT, TRAIL_FRAG,
-  PARTICLE_VERT, PARTICLE_FRAG,
+  RIBBON_VERT, RIBBON_FRAG, FRAME_VERT, FRAME_FRAG, SPIRIT_VERT, SPIRIT_FRAG,
+  TRAIL_VERT, TRAIL_FRAG, PARTICLE_VERT, PARTICLE_FRAG,
 } from './shaders.js';
+import { TABLEAU_LEN, tableau, tableauIndex } from './tableaux.js';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const lerp = (a, b, t) => a + (b - a) * t;
 const smoothstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
+const rand = (a, b) => a + Math.random() * (b - a);
 
-/* -------------------------------------------------------------------------- */
-/*  Biomes picturaux                                                           */
-/* -------------------------------------------------------------------------- */
-
-export const BIOME_LEN = 1000;   // distance d'un tableau
-const BIOME_BLEND = 0.28;        // part du tableau consacrée au fondu vers le suivant
-
-// Couleurs de pigments projetés, par tableau (Monet, Van Gogh, Hokusai, Kandinsky)
-export const PALETTES = [
-  [[1.0, 0.86, 0.70], [0.72, 0.86, 0.84], [0.80, 0.70, 0.92], [1.0, 0.70, 0.78]],
-  [[1.0, 0.80, 0.16], [0.20, 0.42, 0.80], [0.85, 0.90, 0.70], [0.10, 0.25, 0.55]],
-  [[0.96, 0.93, 0.85], [0.20, 0.34, 0.60], [0.75, 0.82, 0.84], [0.10, 0.18, 0.40]],
-  [[0.86, 0.18, 0.13], [0.98, 0.80, 0.12], [0.12, 0.24, 0.62], [0.07, 0.06, 0.08]],
-];
 const GOLD = [1.0, 0.78, 0.32];
-
-const _biome = { a: 0, b: 1, mix: 0, frac: 0 };
-export function biomeAt(x) {
-  const b = Math.max(0, x) / BIOME_LEN;
-  const i = Math.floor(b);
-  _biome.frac = b - i;
-  _biome.a = i % 4;
-  _biome.b = (i + 1) % 4;
-  _biome.mix = smoothstep(1 - BIOME_BLEND, 1, _biome.frac);
-  return _biome;
-}
+const INK = [0.07, 0.04, 0.08];
 
 /* -------------------------------------------------------------------------- */
 /*  Vagues : somme de sinusoïdes dont les amplitudes dépendent du tableau      */
@@ -48,26 +26,28 @@ export function biomeAt(x) {
 
 const WAVE_K = [TAU / 61, TAU / 36.3, TAU / 21.7, TAU / 12.9];
 const WAVE_PH = [0.4, 1.7, 4.1, 2.6];
-const WAVE_AMP = [
-  [2.1, 2.3, 0.9, 0.22],   // Monet : houle douce
-  [2.5, 2.6, 1.3, 0.28],   // Van Gogh : collines roulantes
-  [5.4, 2.7, 0.8, 0.18],   // Hokusai : vagues monumentales
-  [2.0, 3.3, 1.5, 0.20],   // Kandinsky : rythme nerveux
-];
+const _amp = [0, 0, 0, 0];
 
+// La houle passe en douceur d'un tableau au suivant, à l'approche du cadre
+function waveAmps(x) {
+  const b = Math.max(0, x) / TABLEAU_LEN;
+  const i = Math.floor(b);
+  const m = smoothstep(0.86, 1, b - i);
+  const A = tableau(i).waves;
+  if (m <= 0) return A;
+  const B = tableau(i + 1).waves;
+  for (let j = 0; j < 4; j++) _amp[j] = A[j] + (B[j] - A[j]) * m;
+  return _amp;
+}
 export function terrainH(x) {
-  const bi = biomeAt(x);
-  const A = WAVE_AMP[bi.a], B = WAVE_AMP[bi.b], m = bi.mix;
+  const a = waveAmps(x);
   let h = 0;
-  for (let j = 0; j < 4; j++) h += (A[j] + (B[j] - A[j]) * m) * Math.sin(WAVE_K[j] * x + WAVE_PH[j]);
+  for (let j = 0; j < 4; j++) h += a[j] * Math.sin(WAVE_K[j] * x + WAVE_PH[j]);
   return h;
 }
 export function ampAt(x) {
-  const bi = biomeAt(x);
-  const A = WAVE_AMP[bi.a], B = WAVE_AMP[bi.b], m = bi.mix;
-  let s = 0;
-  for (let j = 0; j < 4; j++) s += A[j] + (B[j] - A[j]) * m;
-  return s;
+  const a = waveAmps(x);
+  return a[0] + a[1] + a[2] + a[3];
 }
 
 /* -------------------------------------------------------------------------- */
@@ -107,7 +87,7 @@ function makeRibbon(rng, xs, y0, tier) {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Constantes de glisse                                                       */
+/*  Constantes de jeu                                                          */
 /* -------------------------------------------------------------------------- */
 
 const G = 42;              // gravité
@@ -120,6 +100,16 @@ const MIN_S = 11, CRUISE = 15, RAIL = 27, MAX_S = 78;
 const STEP = 1 / 120;      // pas de simulation fixe
 const STRATO = 45;         // altitude des courants ascendants
 
+// Vitesse d'impact (normale à la surface) au-delà de laquelle le choc blesse. Un plongeon
+// court passe toujours ; un long piqué doit trouver une pente. Le seuil se resserre au fil
+// des tableaux : le premier pardonne, les derniers exigent.
+const hurtImpact = (tab) => Math.max(52, 62 - tab);
+const START_LIVES = 3, MAX_LIVES = 4;
+const INVULN = 2.4;
+const MAX_WINGS = 3, WING_COST = 6;      // lumières par coup d'aile
+const GRACE_TIME = 6.5, GRACE_SPEED = 46;
+const BLANC_START = 70, BLANC_MAX = 95;  // retard initial et retard maximal du Blanc
+
 const TERR_N = 360;        // colonnes de la bande de vague
 const TERR_MARGIN = 2.2;   // marge au-dessus de la surface (écume)
 const RIB_VIS = 16;        // rubans visibles simultanément
@@ -128,7 +118,8 @@ const RIB_TOP = 0.2;       // marge d'anticrénelage au-dessus du ruban
 const TRAIL_MAX = 96;
 const MAX_PART = 1200;
 const MAX_ORBS = 300;
-const CHUNK = 120;
+const MAX_GADGETS = 64;
+const CHUNK = 120;         // un tableau = 10 tronçons
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -163,6 +154,19 @@ const PREMULTIPLIED = {
   blendDst: THREE.OneMinusSrcAlphaFactor,
 };
 
+// Trois défis par tableau : plongeons parfaits, lumières, et un troisième lié au lieu
+function makeDefis(i) {
+  const tab = tableau(i);
+  const usable = tab.regles.some((r) => r.t !== 'blot' && r.t !== 'catapulte');
+  const third = usable ? { type: 'regle', goal: 4 }
+    : (i % 2 === 0 ? { type: 'altitude', goal: 55 } : { type: 'rubans', goal: 3 });
+  return [
+    { type: 'parfaits', goal: 3 + Math.min(3, Math.floor(i / 4)) },
+    { type: 'lumieres', goal: Math.min(60, 30 + i * 4) },
+    third,
+  ].map((d) => ({ ...d, val: 0, done: false }));
+}
+
 /* -------------------------------------------------------------------------- */
 /*  Le monde                                                                   */
 /* -------------------------------------------------------------------------- */
@@ -177,9 +181,13 @@ export class World {
       uBaseH: { value: 15 },
       uAspect: { value: 1.6 },
       uStyleA: { value: 0 },
-      uStyleB: { value: 1 },
-      uMix: { value: 0 },
-      uProg: { value: new THREE.Vector4() },
+      uStyleB: { value: 4 },
+      uSeam: { value: 1e6 },
+      uSeamOn: { value: 0 },
+      uProgA: { value: 0 },
+      uSeedA: { value: 0 },
+      uSeedB: { value: 0 },
+      uGrace: { value: 0 },
       uFever: { value: 0 },
       uAlt: { value: 0 },
       uBands: { value: new THREE.Vector3() },
@@ -190,30 +198,14 @@ export class World {
       uRadiance: { value: 0 },
     };
 
-    const y0 = terrainH(0);
-    this.player = { x: 0, y: y0, px: 0, py: y0, vx: CRUISE, vy: 0, s: CRUISE, surf: GROUND, air: 0 };
-    this.inputHold = false;
-    this.autopilot = true;
-    this.hold = false;
-    this.acc = 0;
-    this.time = 0;
-    this.events = [];
-    this.radiance = 0;
-    this.chain = 0;          // plongeons parfaits enchaînés
-
-    // état visuel lissé
-    this.view = { x: 0, y: y0, cx: 0, cy: y0, vx: CRUISE, vy: 0, speed: CRUISE, angle: 0, ground: true, alt: 0 };
-    this.angle = 0;
-    this.wing = 0;
-    this.dive = 0;
-    this.squash = 0;
-    this.fever = 0;
-    this.altF = 0;
+    this.events = [];          // événements du pas en cours (y compris ceux émis par les entrées)
+    this._spare = [];
+    this.player = {};
+    this.view = {};
 
     // sillage
     this.trailX = new Float64Array(TRAIL_MAX);
     this.trailY = new Float64Array(TRAIL_MAX);
-    this.trailN = 0;
 
     // particules
     this.pX = new Float64Array(MAX_PART);
@@ -228,23 +220,89 @@ export class World {
     this.pGrav = new Float32Array(MAX_PART);
     this.pDrag = new Float32Array(MAX_PART);
     this.pStretch = new Float32Array(MAX_PART);
+
+    // tronçons de monde générés : lucioles, rubans, objets
+    this.chunks = new Map();
+    this.ribbons = [];
+    this.gadgets = [];
+
+    this._buildSky(scene);
+    this._buildTerrain(scene);
+    this._buildRibbons(scene);
+    this._buildFrame(scene);
+    this._buildTrail(scene);
+    this._buildInstances(scene);
+    this._buildSpirit(scene);
+
+    this.autopilot = true;
+    this.reset('paisible');
+  }
+
+  // Nouvelle partie : retour au premier tableau
+  reset(mode) {
+    this.mode = mode;                 // 'paisible' | 'survie'
+    const y0 = terrainH(0);
+    Object.assign(this.player, { x: 0, y: y0, px: 0, py: y0, vx: CRUISE, vy: 0, s: CRUISE, surf: GROUND, air: 0 });
+    Object.assign(this.view, { x: 0, y: y0, cx: 0, cy: y0, vx: CRUISE, vy: 0, speed: CRUISE, angle: 0, ground: true, alt: 0 });
+    this.inputHold = false;
+    this.hold = false;
+    this.pressVy = 0;
+    this.pressAir = false;
+    this.acc = 0;
+    this.time = 0;
+    this.events.length = 0;
+
+    // survie
+    this.alive = true;
+    this.lives = START_LIVES;
+    this.maxLives = MAX_LIVES;
+    this.invuln = 0;
+    this.lifeLights = 0;
+    this.lifeGoal = 70;
+    this.blancX = -BLANC_START;
+    this.blancOn = mode === 'survie';
+
+    // maîtrise
+    this.wings = 1;
+    this.wingLights = 0;
+    this.chain = 0;
+    this.graceMeter = 0;
+    this.grace = 0;
+    this.radiance = 0;
+    this.catapulte = false;
+
+    // voyage, score, défis
+    this.tabIndex = 0;
+    this.score = 0;
+    this.lastX = 0;
+    this.defis = makeDefis(0);
+    this.stats = { lights: 0, perfects: 0, bestChain: 0, maxAlt: 0 };
+
+    // état visuel lissé
+    this.angle = 0;
+    this.wing = 0;
+    this.dive = 0;
+    this.squash = 0;
+    this.fever = 0;
+    this.altF = 0;
+    this.flapT = 0;
+
+    this.trailN = 0;
+    this.pLife.fill(0);
     this.pHead = 0;
     this.emitAcc = 0;
     this.moteAcc = 0;
     this.sparkAcc = 0;
 
-    // tronçons de monde générés : lucioles et rubans
-    this.chunks = new Map();
+    this.chunks.clear();
     this.ribbons = [];
-
-    this._buildSky(scene);
-    this._buildTerrain(scene);
-    this._buildRibbons(scene);
-    this._buildTrail(scene);
-    this._buildInstances(scene);
-    this._buildSpirit(scene);
+    this.gadgets = [];
+    this.spirit.visible = true;
     this._updateChunks();
   }
+
+  get playing() { return !this.autopilot && this.alive; }
+  get vulnerable() { return this.mode === 'survie' && this.playing && this.invuln <= 0 && this.grace <= 0; }
 
   /* ------------------------------ construction --------------------------- */
 
@@ -327,6 +385,21 @@ export class World {
     scene.add(mesh);
   }
 
+  // Montant de cadre doré, dressé à la frontière entre deux tableaux
+  _buildFrame(scene) {
+    this.frame = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
+      uniforms: this.uniforms,
+      vertexShader: FRAME_VERT,
+      fragmentShader: FRAME_FRAG,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    }));
+    this.frame.frustumCulled = false;
+    this.frame.renderOrder = 1.5;
+    scene.add(this.frame);
+  }
+
   _buildTrail(scene) {
     const n = TRAIL_MAX;
     this.ribPos = new Float32Array(n * 2 * 3);
@@ -338,20 +411,20 @@ export class World {
     this.ribGeo.setAttribute('aUV', this.ribUVAttr);
     this.ribGeo.setIndex(new THREE.BufferAttribute(stripIndices(1, n - 1), 1));
     this.ribGeo.setDrawRange(0, 0);
-    const mesh = new THREE.Mesh(this.ribGeo, new THREE.ShaderMaterial({
+    this.trailMesh = new THREE.Mesh(this.ribGeo, new THREE.ShaderMaterial({
       uniforms: this.uniforms,
       vertexShader: TRAIL_VERT,
       fragmentShader: TRAIL_FRAG,
       side: THREE.DoubleSide,
       ...PREMULTIPLIED,
     }));
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 2;
-    scene.add(mesh);
+    this.trailMesh.frustumCulled = false;
+    this.trailMesh.renderOrder = 2;
+    scene.add(this.trailMesh);
   }
 
   _buildInstances(scene) {
-    const cap = MAX_PART + MAX_ORBS;
+    const cap = MAX_PART + MAX_ORBS + MAX_GADGETS;
     const geo = new THREE.InstancedBufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
       -0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0,
@@ -388,6 +461,7 @@ export class World {
       uWing: { value: 0 },
       uDive: { value: 0 },
       uSquash: { value: 0 },
+      uGhost: { value: 0 },
     };
     this.spirit = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 4.8), new THREE.ShaderMaterial({
       uniforms: this.spiritUniforms,
@@ -398,6 +472,36 @@ export class World {
     this.spirit.frustumCulled = false;
     this.spirit.renderOrder = 4;
     scene.add(this.spirit);
+  }
+
+  /* ----------------------------- entrées du joueur ----------------------- */
+
+  press() {
+    if (this.inputHold) return;
+    this.inputHold = true;
+    this.pressVy = this.player.vy;
+    this.pressAir = !this.player.surf;
+  }
+
+  // Un appui bref en plein vol est un coup d'aile : l'amorce de plongeon est annulée
+  release(duration) {
+    this.inputHold = false;
+    const p = this.player;
+    if (duration < 0.17 && this.pressAir && !p.surf && p.y - terrainH(p.x) > 2.5) {
+      p.vy = Math.max(p.vy, this.pressVy);
+      this.flap();
+    }
+  }
+
+  flap() {
+    const p = this.player;
+    if (!this.playing || p.surf || this.wings <= 0) return false;
+    this.wings--;
+    p.vy = Math.max(p.vy, 2) + 19;
+    p.vx += 4;
+    this.flapT = 1;
+    this.events.push({ type: 'flap', x: p.x, y: p.y });
+    return true;
   }
 
   /* -------------------------------- physique ----------------------------- */
@@ -411,6 +515,191 @@ export class World {
     return y <= terrainH(x) ? GROUND : null;
   }
 
+  _padAt(x) {
+    for (const g of this.gadgets) {
+      if (g.type === 'pad' && g.cd <= 0 && Math.abs(x - g.x) < 1.9) return g;
+    }
+    return null;
+  }
+
+  // Fleur-trampoline : renvoie l'esprit vers le ciel, amortit n'importe quelle chute
+  _bounce(pad) {
+    const p = this.player;
+    const sp = Math.max(Math.hypot(p.vx, p.vy), 20);
+    p.surf = null;
+    p.air = 0;
+    p.y = terrainH(p.x) + 0.05;
+    p.vy = 21 + 0.22 * sp;
+    p.vx = Math.max(p.vx, 16);
+    pad.cd = 0.6;
+    pad.flash = 1;
+    this._gain(20);
+    this._useRule();
+    this.events.push({ type: 'pad', x: p.x, y: p.y });
+  }
+
+  _gain(pts) { if (this.playing) this.score += pts * (this.grace > 0 ? 2 : 1); }
+
+  _defi(type, val, absolute = false) {
+    if (!this.playing) return;
+    for (let i = 0; i < this.defis.length; i++) {
+      const d = this.defis[i];
+      if (d.type !== type || d.done) continue;
+      d.val = absolute ? Math.max(d.val, val) : d.val + val;
+      if (d.val >= d.goal) {
+        d.done = true;
+        this._gain(300);
+        this.events.push({ type: 'defi', index: i });
+        if (this.defis.every((x) => x.done)) {
+          this.wings = MAX_WINGS;
+          this._gain(500);
+          this.events.push({ type: 'defiAll' });
+        }
+      }
+    }
+  }
+
+  _useRule() { this._defi('regle', 1); }
+
+  _addGrace(v) {
+    if (!this.playing || this.grace > 0) return;
+    this.graceMeter = Math.min(1, this.graceMeter + v);
+    if (this.graceMeter >= 1) {
+      // état de grâce : vitesse, invulnérabilité, score doublé
+      this.grace = GRACE_TIME;
+      const p = this.player;
+      if (p.surf) p.s = Math.max(p.s, GRACE_SPEED); else p.vx = Math.max(p.vx, GRACE_SPEED * 0.9);
+      this.events.push({ type: 'grace' });
+    }
+  }
+
+  _hurt(cause) {
+    const p = this.player;
+    this.lives--;
+    this.invuln = INVULN;
+    this.chain = 0;
+    this.graceMeter = 0;
+    this.squash = 1;
+    this.events.push({ type: 'hurt', cause, lives: this.lives, x: p.x, y: p.y });
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * TAU, sp = 4 + Math.random() * 16;
+      this._spawn(p.x, p.y + 0.6, Math.cos(a) * sp + p.vx * 0.3, Math.sin(a) * sp, 0.5 + Math.random() * 0.8,
+        0.2 + Math.random() * 0.4, INK, 0.95, 0, 26, 0.8);
+    }
+    if (this.lives <= 0) {
+      // la toile s'efface : l'esprit se dissout en encre dorée
+      this.alive = false;
+      this.blancOn = true;
+      this.spirit.visible = false;
+      for (let i = 0; i < 90; i++) {
+        const a = Math.random() * TAU, sp = 2 + Math.random() * 20;
+        this._spawn(p.x, p.y + 0.6, Math.cos(a) * sp, Math.sin(a) * sp, 0.8 + Math.random() * 1.6,
+          0.2 + Math.random() * 0.3, GOLD, 1.3, 1, 8, 1.2, 0.04);
+      }
+      this.events.push({ type: 'death', cause });
+    }
+  }
+
+  // Objets propres aux peintres : rebonds, tourbillons, colonnes d'air, flèches, taches
+  _gadgets(dt) {
+    const p = this.player;
+    const cx = p.x, cy = p.y + 0.6;
+    for (const g of this.gadgets) {
+      if (g.dead || g.type === 'pad') continue;
+      const dx = cx - g.x;
+      if (dx < -g.reach || dx > g.reach) continue;
+      const dy = cy - g.y;
+      const d2 = dx * dx + dy * dy;
+
+      if (g.type === 'bumper') {
+        const R = g.r + 0.55;
+        if (p.surf || g.cd > 0 || d2 >= R * R) continue;
+        const d = Math.sqrt(d2) || 1;
+        let nx = dx / d, ny = dy / d;
+        if (g.up) {                        // ombrelles et feuilles : toujours vers le haut
+          nx *= 0.35; ny = Math.abs(ny) * 0.6 + 0.8;
+          const l = Math.hypot(nx, ny); nx /= l; ny /= l;
+        }
+        const vn = p.vx * nx + p.vy * ny;
+        if (vn < 0) { p.vx -= 2 * vn * nx; p.vy -= 2 * vn * ny; }
+        const sp = Math.max(Math.hypot(p.vx, p.vy) * 1.04, 30);
+        let ux = p.vx, uy = p.vy;
+        const l = Math.hypot(ux, uy) || 1; ux /= l; uy /= l;
+        if (ux < 0.45) { ux = 0.45; uy = (uy < 0 ? -1 : 1) * 0.893; }   // on avance toujours
+        if (g.up && uy < 0.5) { uy = 0.5; ux = 0.866; }
+        p.vx = ux * sp; p.vy = uy * sp;
+        p.x = g.x + nx * R; p.y = g.y + ny * R - 0.6;
+        g.cd = 0.3; g.flash = 1;
+        this._gain(25);
+        this._addGrace(0.1);
+        this._useRule();
+        this.events.push({ type: 'bump', x: g.x, y: g.y, note: g.note });
+
+      } else if (g.type === 'boost') {
+        const R = g.r + 0.7;
+        if (g.cd > 0 || d2 >= R * R) continue;
+        if (p.surf) {
+          p.s = Math.max(p.s + 10, 40);
+        } else {
+          const sp = Math.max(Math.hypot(p.vx, p.vy) + 12, 44);
+          p.vx = Math.cos(g.ang) * sp; p.vy = Math.sin(g.ang) * sp;
+        }
+        g.cd = 0.5; g.flash = 1;
+        this._gain(20);
+        this._addGrace(0.12);
+        this._useRule();
+        this.events.push({ type: 'boost', x: g.x, y: g.y });
+
+      } else if (g.type === 'blot') {
+        const R = g.r * 0.8 + 0.5;
+        if (d2 >= R * R) continue;
+        g.dead = true;
+        for (let i = 0; i < 26; i++) {
+          const a = Math.random() * TAU, sp = 3 + Math.random() * 12;
+          this._spawn(g.x, g.y, Math.cos(a) * sp + p.vx * 0.3, Math.sin(a) * sp, 0.5 + Math.random() * 0.7,
+            0.2 + Math.random() * 0.45, INK, 0.95, 0, 24, 0.8);
+        }
+        if (this.grace > 0) {
+          this._gain(50);                    // en état de grâce, l'esprit traverse l'encre
+          this.events.push({ type: 'blotPop', x: g.x, y: g.y });
+        } else if (this.vulnerable) {
+          this._hurt('tache');
+        } else if (this.invuln <= 0) {
+          // sans enjeu de vie, l'encre englue : on perd son élan
+          if (p.surf) p.s *= 0.6; else { p.vx *= 0.6; p.vy *= 0.6; }
+          this.events.push({ type: 'blotPop', x: g.x, y: g.y });
+        }
+
+      } else if (g.type === 'swirl') {
+        if (p.surf || d2 >= g.r * g.r) continue;
+        const d = Math.sqrt(d2) || 1;
+        const fall = 1 - d / g.r;
+        const k = 0.5 - 0.5 * dy / d;                 // la volute aspire par le bas, relâche vers le haut
+        p.vx += (-dy / d) * 62 * k * fall * dt;
+        p.vy += ((dx / d) * 62 * k + 26) * fall * dt;
+        p.vx = Math.max(p.vx, 9);
+        const sp = Math.hypot(p.vx, p.vy);
+        if (sp > 66) { p.vx *= 66 / sp; p.vy *= 66 / sp; }
+        if (this.time - g.seen > 0.4) {
+          this._gain(15);
+          this._useRule();
+          this.events.push({ type: 'swirl', x: g.x, y: g.y });
+        }
+        g.seen = this.time;
+
+      } else if (g.type === 'shaft') {
+        if (p.surf || Math.abs(dx) > g.w || cy > g.top) continue;
+        if (!this.hold) p.vy = Math.min(p.vy + 72 * dt, 30);
+        if (this.time - g.seen > 0.4) {
+          this._gain(15);
+          this._useRule();
+          this.events.push({ type: 'shaft', x: g.x, y: cy });
+        }
+        g.seen = this.time;
+      }
+    }
+  }
+
   _step(dt) {
     const p = this.player;
     const hold = this.hold;
@@ -418,22 +707,30 @@ export class World {
 
     if (p.surf) {
       const s = p.surf;
+      if (s.isGround) {
+        const pad = this._padAt(p.x);
+        if (pad) { this._bounce(pad); return; }
+      }
       const sl = surfSlope(s, p.x);
       const inv = 1 / Math.hypot(1, sl);
       const tx = inv, ty = sl * inv;
       const g = G * (hold ? DIVE_GROUND : LIGHT_GROUND);   // lourd en plongeon, léger relâché
       p.s -= g * ty * dt;                         // la pente donne ou reprend l'élan
-      if (s.isGround) {
+      if (this.grace > 0) {
+        if (p.s < GRACE_SPEED) p.s += 40 * dt;    // l'état de grâce emporte tout
+      } else if (s.isGround) {
         p.s -= p.s * 0.045 * dt;                  // frottement de la peinture
-        if (p.s < CRUISE) p.s += 12 * dt;          // le courant de la toile porte l'esprit
+        if (p.s < CRUISE) p.s += 12 * dt;         // le courant de la toile porte l'esprit
       } else if (p.s < RAIL) {
         p.s += 16 * dt;                           // un ruban est un rail : il entraîne
       }
       p.s = clamp(p.s, MIN_S, MAX_S);
-      const vx = p.s * tx, vy = p.s * ty;
+      const vx = p.s * tx;
+      let vy = p.s * ty;
       p.vx = vx; p.vy = vy;
       // envol : la surface se dérobe plus vite que la gravité ne rappelle, ou le ruban s'achève
       if (vx * vx * -surfCurv(s, p.x) > g || p.x + vx * dt > s.x1) {
+        if (s.isGround && vy > 4 && this.catapulte) { vy *= 1.35; p.vy = vy; }   // Hokusai : la crête projette
         p.surf = null;
         p.air = 0;
         p.x += vx * dt;
@@ -443,6 +740,7 @@ export class World {
         p.x += vx * dt;
         p.y = s.f(p.x);
       }
+      this._gadgets(dt);
     } else {
       let g = G;
       if (hold) g *= DIVE_AIR;
@@ -452,28 +750,50 @@ export class World {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.air += dt;
+      this._gadgets(dt);
+      if (!this.alive) return;
       const s = this._probe(p.px, p.py, p.x, p.y);
-      if (s) {
-        const sl = surfSlope(s, p.x);
-        const inv = 1 / Math.hypot(1, sl);
-        const tx = inv, ty = sl * inv;
-        const sp = Math.hypot(p.vx, p.vy);
-        const vt = p.vx * tx + p.vy * ty;
-        const align = vt / sp;
-        const impact = Math.abs(-p.vx * ty + p.vy * tx);
-        const perfect = hold && sl < -0.18 && align > 0.86 && p.air > 0.3 && sp > 14;
-        if (perfect) this.chain++;
-        else if (p.air > 0.6 && align < 0.75) this.chain = 0;
-        // plongeon parfait : toute la vitesse est conservée, et la surface en rend davantage
-        p.s = clamp(perfect ? sp + 4 + Math.min(this.chain, 5) : vt, MIN_S, MAX_S);
-        p.y = s.f(p.x);
-        p.surf = s;
-        if (p.air > 0.25) {
-          this.events.push({
-            type: 'land', perfect, impact, speed: p.s, chain: this.chain, ribbon: !s.isGround,
-            x: p.x, y: p.y, nx: -ty, ny: tx,
-          });
-        }
+      if (!s) return;
+
+      const pad = s.isGround ? this._padAt(p.x) : null;
+      if (pad) { this._bounce(pad); return; }
+
+      const sl = surfSlope(s, p.x);
+      const inv = 1 / Math.hypot(1, sl);
+      const tx = inv, ty = sl * inv;
+      const sp = Math.hypot(p.vx, p.vy);
+      const vt = p.vx * tx + p.vy * ty;
+      const align = vt / sp;
+      const impact = Math.abs(-p.vx * ty + p.vy * tx);
+      const long = p.air > 0.25;
+      const perfect = hold && sl < -0.18 && align > 0.86 && p.air > 0.3 && sp > 14;
+      const violent = long && !perfect && impact > hurtImpact(this.tabIndex);
+
+      if (perfect) {
+        this.chain++;
+        this.stats.perfects++;
+        this.stats.bestChain = Math.max(this.stats.bestChain, this.chain);
+        this._gain(100 * Math.min(this.chain, 5));
+        this._defi('parfaits', 1);
+        this._addGrace(0.34);
+      } else if (p.air > 0.6 && align < 0.75) {
+        this.chain = 0;
+        if (this.grace <= 0) this.graceMeter = 0;
+      }
+      // plongeon parfait : toute la vitesse est conservée, et la surface en rend davantage
+      p.s = clamp(perfect ? sp + 4 + Math.min(this.chain, 5) : vt, MIN_S, MAX_S);
+      p.y = s.f(p.x);
+      p.surf = s;
+      if (!s.isGround && long) this._defi('rubans', 1);
+      if (long) {
+        this.events.push({
+          type: 'land', perfect, violent, impact, speed: p.s, chain: this.chain, ribbon: !s.isGround,
+          x: p.x, y: p.y, nx: -ty, ny: tx,
+        });
+      }
+      if (violent && this.vulnerable) {
+        p.s = Math.max(MIN_S, vt * 0.5);
+        this._hurt('choc');
       }
     }
   }
@@ -512,8 +832,7 @@ export class World {
   }
 
   _pigment() {
-    const bi = biomeAt(this.player.x);
-    const pal = PALETTES[Math.random() < bi.mix ? bi.b : bi.a];
+    const pal = tableau(this.tabIndex).palette;
     return pal[(Math.random() * pal.length) | 0];
   }
 
@@ -537,36 +856,43 @@ export class World {
           0.6 + Math.random() * 0.9, gold ? 0.3 : 0.16 + Math.random() * 0.34,
           gold ? GOLD : this._pigment(), gold ? 1.4 : 0.95, gold ? 1 : 0, gold ? 10 : 34, 0.6, gold ? 0.04 : 0);
       }
-    } else if (e.type === 'collect') {
-      for (let i = 0; i < 9; i++) {
-        const a = Math.random() * TAU, sp = 3 + Math.random() * 8;
-        this._spawn(e.x, e.y, Math.cos(a) * sp + this.player.vx * 0.6, Math.sin(a) * sp + this.player.vy * 0.4,
-          0.35 + Math.random() * 0.4, 0.2 + Math.random() * 0.16, GOLD, 1.5, 1, 0, 2.5, 0.05);
+    } else if (e.type === 'collect' || e.type === 'flap' || e.type === 'bump' || e.type === 'boost' || e.type === 'pad') {
+      const golden = e.type === 'collect' || e.type === 'flap';
+      const n = e.type === 'collect' ? 9 : 18;
+      for (let i = 0; i < n; i++) {
+        const a = Math.random() * TAU, sp = 3 + Math.random() * (e.type === 'collect' ? 8 : 13);
+        this._spawn(e.x, e.y, Math.cos(a) * sp + this.player.vx * 0.5, Math.sin(a) * sp + this.player.vy * 0.3,
+          0.35 + Math.random() * 0.45, 0.2 + Math.random() * 0.16, golden ? GOLD : this._pigment(), 1.4, 1, 0, 2.5, 0.05);
       }
     }
   }
 
   _emit(dt, cam) {
     const p = this.player, v = this.view;
-    // poussière d'or et embruns de pigment dans le sillage
-    this.emitAcc += dt * (10 + v.speed * (p.surf ? 1.6 : 0.7));
-    while (this.emitAcc >= 1) {
-      this.emitAcc -= 1;
-      if (p.surf && Math.random() < 0.6) {
-        this._spawn(v.x - Math.random() * 0.6, v.y + 0.1, p.vx * (0.25 + Math.random() * 0.3), 2 + Math.random() * (3 + v.speed * 0.16),
-          0.4 + Math.random() * 0.5, 0.1 + Math.random() * 0.2, this._pigment(), 0.9, 0, 30, 0.5);
-      } else {
-        this._spawn(v.cx - Math.cos(this.angle) * 0.8 + (Math.random() - 0.5) * 0.5, v.cy - Math.sin(this.angle) * 0.8 + (Math.random() - 0.5) * 0.5,
-          p.vx * 0.35, p.vy * 0.35 + (Math.random() - 0.3) * 2, 0.5 + Math.random() * 0.7, 0.12 + Math.random() * 0.14, GOLD, 1.0, 1, -1.5, 1.2);
+    if (this.alive) {
+      // poussière d'or et embruns de pigment dans le sillage ; la grâce les décuple
+      this.emitAcc += dt * (10 + v.speed * (p.surf ? 1.6 : 0.7)) * (this.grace > 0 ? 2.2 : 1);
+      while (this.emitAcc >= 1) {
+        this.emitAcc -= 1;
+        if (p.surf && Math.random() < 0.6 && this.grace <= 0) {
+          this._spawn(v.x - Math.random() * 0.6, v.y + 0.1, p.vx * (0.25 + Math.random() * 0.3), 2 + Math.random() * (3 + v.speed * 0.16),
+            0.4 + Math.random() * 0.5, 0.1 + Math.random() * 0.2, this._pigment(), 0.9, 0, 30, 0.5);
+        } else {
+          this._spawn(v.cx - Math.cos(this.angle) * 0.8 + (Math.random() - 0.5) * 0.5, v.cy - Math.sin(this.angle) * 0.8 + (Math.random() - 0.5) * 0.5,
+            p.vx * 0.35, p.vy * 0.35 + (Math.random() - 0.3) * 2, 0.5 + Math.random() * 0.7, 0.12 + Math.random() * 0.14, GOLD, 1.0, 1, -1.5, 1.2);
+        }
       }
     }
-    // pollens de pigment en suspension
-    this.moteAcc += dt * 5;
+    // atmosphère propre au tableau : pollens, feuilles, pétales, embruns, paillettes
+    const amb = tableau(this.tabIndex).ambient;
+    const k = cam.viewH / cam.baseH;
+    this.moteAcc += dt * amb.rate;
     while (this.moteAcc >= 1) {
       this.moteAcc -= 1;
-      this._spawn(cam.x + (Math.random() * 2 - 0.6) * cam.halfW, cam.y + (Math.random() * 2 - 1) * cam.viewH,
-        -1 - Math.random() * 2, (Math.random() - 0.4) * 1.2, 2.5 + Math.random() * 2.5,
-        (0.08 + Math.random() * 0.1) * cam.viewH / cam.baseH, this._pigment(), 0.5, 0, -0.2, 0.2);
+      const col = amb.colors ? amb.colors[(Math.random() * amb.colors.length) | 0] : this._pigment();
+      this._spawn(cam.x + (Math.random() * 2 - 0.6) * cam.halfW, cam.y + (Math.random() * 2 - 0.8) * cam.viewH,
+        rand(amb.vx[0], amb.vx[1]), rand(amb.vy[0], amb.vy[1]), rand(amb.life[0], amb.life[1]),
+        rand(amb.size[0], amb.size[1]) * k, col, amb.alpha, amb.kind, amb.grav, amb.drag);
     }
     // éclats lumineux des courants ascendants
     this.sparkAcc += dt * this.altF * 34;
@@ -574,7 +900,7 @@ export class World {
       this.sparkAcc -= 1;
       this._spawn(cam.x + (Math.random() * 2 - 0.7) * cam.halfW, cam.y + (Math.random() * 2 - 1) * cam.viewH,
         p.vx * 0.2, 8 + Math.random() * 14, 0.9 + Math.random() * 1.1,
-        (0.16 + Math.random() * 0.2) * cam.viewH / cam.baseH, [1.0, 0.92, 0.7], 1.2, 1, -3, 0.3, 0.09);
+        (0.16 + Math.random() * 0.2) * k, [1.0, 0.92, 0.7], 1.2, 1, -3, 0.3, 0.09);
     }
   }
 
@@ -590,13 +916,19 @@ export class World {
     }
   }
 
-  /* --------------------- génération : rubans et lucioles ----------------- */
+  /* ---------------- génération : rubans, lucioles, objets ---------------- */
 
   _genChunk(c) {
-    const orbs = [], ribbons = [];
+    const orbs = [], ribbons = [], gadgets = [];
     const rng = mulberry32(c * 7919 + 13);
     const x0 = c * CHUNK;
+    const tab = tableau(tableauIndex(x0 + CHUNK * 0.5));
+    const has = (t) => tab.regles.find((r) => r.t === t);
     const orb = (x, y, kind) => orbs.push({ x, y, kind, seed: rng(), got: false, pull: 0 });
+    const gadget = (type, x, y, extra) => gadgets.push({
+      type, x, y, r: 2.4, reach: 4, seed: rng(), cd: 0, flash: 0, dead: false, seen: -9, skin: 0, ...extra,
+    });
+    const top = (x) => ampAt(x) * 0.75;
 
     // rubans suspendus, par étages de plus en plus hauts
     if (c > 0) {
@@ -605,7 +937,7 @@ export class World {
         const [base, span, prob] = tiers[t];
         if (rng() > prob) continue;
         const xs = x0 + rng() * CHUNK * 0.6;
-        const r = makeRibbon(rng, xs, ampAt(xs) * 0.75 + base + rng() * span, t);
+        const r = makeRibbon(rng, xs, top(xs) + base + rng() * span, t);
         ribbons.push(r);
         // perles de lumière le long du ruban
         if (rng() < 0.8) {
@@ -614,6 +946,7 @@ export class World {
       }
     }
 
+    const padRule = has('pad');
     let s0 = terrainSlope(x0);
     for (let x = x0; x < x0 + CHUNK; x += 1) {
       const s1 = terrainSlope(x + 1);
@@ -628,17 +961,60 @@ export class World {
             if (oy > terrainH(ox) + 1.5) orb(ox, oy, 0);
           }
         }
-      } else if (x > 70 && s0 < 0 && s1 >= 0 && rng() < 0.4) {
-        // creux : perles posées sur l'eau
+      } else if (x > 70 && s0 < 0 && s1 >= 0) {
         const xt = x + s0 / (s0 - s1);
-        for (let i = 0; i < 4; i++) {
-          const ox = xt + (i - 1.5) * 2.2;
-          orb(ox, terrainH(ox) + 1.3, 0);
+        if (padRule && rng() < 0.7) {
+          // fleur-trampoline au creux de la vague, couronnée de lumières
+          gadget('pad', xt, terrainH(xt), { skin: padRule.skin, reach: 3 });
+          for (let i = 0; i < 4; i++) orb(xt + 4 + i * 3.2, terrainH(xt) + 9 + i * 3.4 - i * i * 0.5, 0);
+        } else if (rng() < 0.4) {
+          // creux : perles posées sur l'eau
+          for (let i = 0; i < 4; i++) {
+            const ox = xt + (i - 1.5) * 2.2;
+            orb(ox, terrainH(ox) + 1.3, 0);
+          }
         }
       }
       s0 = s1;
     }
-    return { orbs, ribbons };
+
+    // objets flottants selon les règles du peintre
+    if (c > 0) {
+      for (const rule of tab.regles) {
+        if (rule.t === 'bumper') {
+          const n = 2 + ((rng() * 2) | 0);
+          for (let i = 0; i < n; i++) {
+            const x = x0 + (i + 0.2 + rng() * 0.6) * CHUNK / n;
+            const r = 2.1 + rng() * 1.1;
+            gadget('bumper', x, top(x) + 7 + rng() * 26, { r, reach: r + 1.5, skin: rule.skin, up: !!rule.up, note: (rng() * 8) | 0 });
+          }
+        } else if (rule.t === 'swirl') {
+          if (rng() < 0.85) {
+            const x = x0 + rng() * CHUNK, r = 8 + rng() * 3.5;
+            gadget('swirl', x, top(x) + 15 + rng() * 26, { r, reach: r });
+          }
+        } else if (rule.t === 'shaft') {
+          if (rng() < 0.8) {
+            const x = x0 + rng() * CHUNK;
+            gadget('shaft', x, 34, { w: 3.6, top: 74, reach: 3.6 });
+          }
+        } else if (rule.t === 'boost') {
+          const n = 1 + ((rng() * 2) | 0);
+          for (let i = 0; i < n; i++) {
+            const x = x0 + (i + 0.2 + rng() * 0.6) * CHUNK / n;
+            gadget('boost', x, top(x) + 4 + rng() * 24, { r: 2.3, reach: 3.2, ang: -0.05 + rng() * 0.6 });
+          }
+        } else if (rule.t === 'blot') {
+          const n = 1 + ((rng() * 2.4) | 0);
+          for (let i = 0; i < n; i++) {
+            const x = x0 + (i + 0.2 + rng() * 0.6) * CHUNK / n;
+            const r = 1.7 + rng() * 0.9;
+            gadget('blot', x, top(x) + 5 + rng() * 24, { r, reach: r + 1 });
+          }
+        }
+      }
+    }
+    return { orbs, ribbons, gadgets };
   }
 
   _updateChunks() {
@@ -653,7 +1029,11 @@ export class World {
     }
     if (changed) {
       this.ribbons = [];
-      for (const ch of this.chunks.values()) this.ribbons.push(...ch.ribbons);
+      this.gadgets = [];
+      for (const ch of this.chunks.values()) {
+        this.ribbons.push(...ch.ribbons);
+        this.gadgets.push(...ch.gadgets);
+      }
       // ne jamais perdre le ruban sur lequel on glisse
       const s = this.player.surf;
       if (s && !s.isGround && !this.ribbons.includes(s)) this.ribbons.push(s);
@@ -662,6 +1042,7 @@ export class World {
 
   _updateOrbs(dt) {
     const v = this.view;
+    if (!this.alive) return;
     for (const ch of this.chunks.values()) {
       for (const o of ch.orbs) {
         if (o.got) continue;
@@ -677,9 +1058,36 @@ export class World {
         }
         if (d2 < 2.4) {
           o.got = true;
-          this.radiance = Math.min(1, this.radiance + (o.kind === 1 ? 0.035 : 0.02));
-          this.events.push({ type: 'collect', x: o.x, y: o.y, kind: o.kind });
+          this._collect(o);
         }
+      }
+    }
+  }
+
+  // Une lumière : rayonnement, charge d'aile, et à terme une vie
+  _collect(o) {
+    const n = o.kind === 1 ? 2 : 1;
+    this.radiance = Math.min(1, this.radiance + 0.02 * n);
+    this.events.push({ type: 'collect', x: o.x, y: o.y, kind: o.kind });
+    if (!this.playing) return;
+    this.stats.lights += n;
+    this._gain(10 * n);
+    this._defi('lumieres', n);
+    if (this.wings < MAX_WINGS) {
+      this.wingLights += n;
+      if (this.wingLights >= WING_COST) {
+        this.wingLights = 0;
+        this.wings++;
+        this.events.push({ type: 'wing' });
+      }
+    }
+    if (this.mode === 'survie') {
+      this.lifeLights = Math.min(this.lifeGoal, this.lifeLights + n);
+      if (this.lifeLights >= this.lifeGoal && this.lives < this.maxLives) {
+        this.lives++;
+        this.lifeLights = 0;
+        this.lifeGoal += 30;
+        this.events.push({ type: 'life', lives: this.lives });
       }
     }
   }
@@ -687,18 +1095,22 @@ export class World {
   /* ------------------------------ mise à jour ---------------------------- */
 
   update(dt, cam) {
-    this.events.length = 0;
     this.time += dt;
-    this.hold = this.autopilot ? this._autoDecide() : this.inputHold;
+    const p = this.player, v = this.view;
+    this.catapulte = tableau(this.tabIndex).regles.some((r) => r.t === 'catapulte');
 
-    this.acc += dt;
-    let n = 0;
-    while (this.acc >= STEP && n < 12) { this._step(STEP); this.acc -= STEP; n++; }
-    if (n === 12) this.acc = 0;
+    if (this.alive) {
+      this.hold = this.autopilot ? this._autoDecide() : this.inputHold;
+      this.acc += dt;
+      let n = 0;
+      while (this.acc >= STEP && n < 12 && this.alive) { this._step(STEP); this.acc -= STEP; n++; }
+      if (n === 12) this.acc = 0;
+    } else {
+      this.hold = false;
+    }
 
     // état visuel interpolé entre deux pas de simulation
-    const p = this.player, v = this.view;
-    const a = this.acc / STEP;
+    const a = this.alive ? this.acc / STEP : 1;
     v.x = lerp(p.px, p.x, a);
     v.y = lerp(p.py, p.y, a);
     v.vx = p.vx; v.vy = p.vy;
@@ -712,13 +1124,19 @@ export class World {
 
     this._updateChunks();
     this._updateOrbs(dt);
+    this._rules(dt);
     for (const e of this.events) {
       this._burst(e);
       if (e.type === 'land') this.squash = e.perfect ? 1 : Math.min(0.8, e.impact * 0.05);
     }
     this._emit(dt, cam);
     this._updateParticles(dt);
+    for (const g of this.gadgets) {
+      if (g.cd > 0) g.cd -= dt;
+      g.flash *= Math.exp(-dt * 6);
+    }
 
+    this.flapT *= Math.exp(-dt * 5);
     this.wing += ((p.surf ? 0 : this.hold ? 0.22 : 1) - this.wing) * damp(9, dt);
     this.dive += ((this.hold ? 1 : 0) - this.dive) * damp(12, dt);
     this.squash *= Math.exp(-dt * 7);
@@ -728,33 +1146,103 @@ export class World {
 
     // mémoire du sillage
     const lx = this.trailX[0], ly = this.trailY[0];
-    if (this.trailN === 0 || (v.cx - lx) ** 2 + (v.cy - ly) ** 2 > 0.1) {
+    if (this.alive && (this.trailN === 0 || (v.cx - lx) ** 2 + (v.cy - ly) ** 2 > 0.1)) {
       this.trailX.copyWithin(1, 0, TRAIL_MAX - 1);
       this.trailY.copyWithin(1, 0, TRAIL_MAX - 1);
       this.trailX[0] = v.cx; this.trailY[0] = v.cy;
       this.trailN = Math.min(TRAIL_MAX, this.trailN + 1);
     }
-    return this.events;
+    // on rend les événements de ce pas ; ceux émis d'ici le prochain pas (entrées) s'y ajouteront
+    const out = this.events;
+    this.events = this._spare;
+    this.events.length = 0;
+    this._spare = out;
+    return out;
+  }
+
+  // Règles au long cours : voyage, score, grâce, le Blanc
+  _rules(dt) {
+    const p = this.player;
+    if (!this.alive) {
+      this.blancX += 260 * dt;          // le Blanc balaie toute la toile
+      return;
+    }
+    if (this.invuln > 0) this.invuln -= dt;
+
+    // franchissement d'un cadre : nouveau tableau, nouveaux défis
+    const ti = tableauIndex(p.x);
+    if (ti > this.tabIndex) {
+      this.tabIndex = ti;
+      this.defis = makeDefis(ti);
+      if (this.playing) {
+        this._gain(250);
+        this.blancX = Math.min(this.blancX, p.x - 80);     // chaque toile conquise offre un répit
+      }
+      this.events.push({ type: 'gate', index: ti });
+    }
+
+    if (this.playing) {
+      this.score += Math.max(0, p.x - this.lastX) * (this.grace > 0 ? 2 : 1);
+      this.stats.maxAlt = Math.max(this.stats.maxAlt, p.y);
+      this._defi('altitude', p.y, true);
+    }
+    this.lastX = p.x;
+
+    if (this.grace > 0) {
+      this.grace -= dt;
+      if (this.grace <= 0) {
+        this.grace = 0;
+        this.graceMeter = 0;
+        this.chain = 0;
+        this.events.push({ type: 'graceEnd' });
+      }
+    } else if (this.graceMeter > 0) {
+      this.graceMeter = Math.max(0, this.graceMeter - dt * 0.025);
+    }
+
+    // le Blanc : la toile vierge remonte derrière l'esprit et ronge la peinture
+    if (this.mode === 'survie' && this.playing) {
+      const speed = Math.min(31, 17 + 1.1 * this.tabIndex) * (this.grace > 0 ? 0.5 : 1);
+      this.blancX = Math.max(this.blancX + speed * dt, p.x - BLANC_MAX);
+      if (this.blancX >= p.x - 1) {
+        if (this.invuln <= 0 && this.grace <= 0) {
+          this._hurt('blanc');
+          this.blancX = p.x - 55;
+          if (p.surf) p.s = Math.max(p.s, 30); else p.vx = Math.max(p.vx, 30);
+        } else {
+          this.blancX = p.x - 14;
+        }
+      }
+    } else {
+      this.blancX = p.x - BLANC_START;
+    }
   }
 
   /* ------------------- synchronisation GPU (relatif caméra) -------------- */
 
   sync(cam, audio) {
     const u = this.uniforms, v = this.view;
-    const bi = biomeAt(v.x);
+    const R = Math.hypot(cam.halfW, cam.viewH) * 1.03 + 3;
+
+    // frontière entre le tableau de gauche (A) et celui de droite (B)
+    const iA = Math.max(0, Math.floor((cam.x - R) / TABLEAU_LEN));
+    const seam = (iA + 1) * TABLEAU_LEN - cam.x;
+    const A = tableau(iA), B = tableau(iA + 1);
+    u.uStyleA.value = A.style;
+    u.uStyleB.value = B.style;
+    u.uSeedA.value = A.seed;
+    u.uSeedB.value = B.seed;
+    u.uSeam.value = seam;
+    u.uSeamOn.value = seam < R + 6 ? 1 : 0;
+    u.uProgA.value = clamp((cam.x - iA * TABLEAU_LEN) / TABLEAU_LEN, 0, 1);
+
     u.uTime.value = this.time;
     u.uCamTex.value.set(cam.x % 65536, cam.y);
     u.uHalfH.value = cam.viewH;
     u.uBaseH.value = cam.baseH;
     u.uAspect.value = cam.aspect;
-    u.uStyleA.value = bi.a;
-    u.uStyleB.value = bi.b;
-    u.uMix.value = bi.mix;
-    const prog = [0, 0, 0, 0];
-    prog[bi.a] = bi.frac;
-    prog[bi.b] = bi.frac - 1;
-    u.uProg.value.set(prog[0], prog[1], prog[2], prog[3]);
     u.uFever.value = this.fever;
+    u.uGrace.value += ((this.grace > 0 ? 1 : 0) - u.uGrace.value) * 0.12;
     u.uAlt.value = this.altF;
     u.uBands.value.set(audio.bands[0], audio.bands[1], audio.bands[2]);
     u.uPulse.value = audio.pulse;
@@ -762,9 +1250,11 @@ export class World {
     u.uSpeed.value = v.speed;
     u.uAmp.value = ampAt(v.x) * 0.7;
     u.uRadiance.value = this.radiance;
-
-    const R = Math.hypot(cam.halfW, cam.viewH) * 1.03 + 3;
     this.skyMat.uniforms.uCover.value = R;
+
+    this.frame.visible = seam < R + 6;
+    this.frame.position.set(seam, 0, 0);
+    this.frame.scale.set(3.6 * Math.pow(cam.viewH / cam.baseH, 0.6), 2 * R, 1);
 
     this._syncTerrain(cam, R);
     this._syncRibbons(cam, R);
@@ -824,18 +1314,21 @@ export class World {
     this.spirit.position.set(v.cx - cam.x, v.cy - cam.y, 0);
     this.spirit.rotation.z = this.angle;
     this.spirit.scale.setScalar(1.6 * Math.pow(cam.viewH / cam.baseH, 0.6));   // lisible en dézoom
-    su.uWing.value = this.wing;
+    su.uWing.value = Math.min(1.5, this.wing + this.flapT * 0.9);
     su.uDive.value = this.dive;
     su.uSquash.value = this.squash;
+    su.uGhost.value = this.invuln > 0 && this.alive ? 1 : 0;
   }
 
   _syncTrail(cam) {
     const v = this.view;
-    const n = Math.min(this.trailN, Math.floor(26 + 70 * this.radiance));
+    this.trailMesh.visible = this.alive;
+    const boost = this.grace > 0 ? 1 : this.radiance;
+    const n = Math.min(this.trailN, Math.floor(26 + 70 * boost));
     if (n < 3) { this.ribGeo.setDrawRange(0, 0); return; }
     const pos = this.ribPos, uv = this.ribUV;
     const ca = Math.cos(this.angle), sa = Math.sin(this.angle);
-    const width = (0.34 + 0.2 * this.radiance) * Math.pow(cam.viewH / cam.baseH, 0.6);
+    const width = (0.32 + 0.12 * boost) * Math.pow(cam.viewH / cam.baseH, 0.6);
     const t = this.time;
     // le ruban part de la queue de l'esprit puis suit sa mémoire, en ondulant
     const px = (i) => (i === 0 ? v.cx - ca * 0.85 : this.trailX[i]);
@@ -867,18 +1360,53 @@ export class World {
     const t = this.time;
     let n = 0;
     const zoom = Math.sqrt(cam.viewH / cam.baseH);   // les lucioles restent lisibles en dézoom
+    const mx = cam.halfW * 1.3 + 14, my = cam.viewH * 1.3 + 14;
+    const put = (x, y, rot, w, h, r, g, b, a, kind, misc) => {
+      iPos[n * 3] = x; iPos[n * 3 + 1] = y; iPos[n * 3 + 2] = rot;
+      iSize[n * 2] = w; iSize[n * 2 + 1] = h;
+      iCol[n * 4] = r; iCol[n * 4 + 1] = g; iCol[n * 4 + 2] = b; iCol[n * 4 + 3] = a;
+      iKind[n * 2] = kind; iKind[n * 2 + 1] = misc;
+      n++;
+    };
 
+    // objets des peintres (dessinés en premier : derrière les lumières et les particules)
+    let ng = 0;
+    for (const g of this.gadgets) {
+      if (g.dead || ng >= MAX_GADGETS) continue;
+      const rx = g.x - cam.x, ry = g.y - cam.y;
+      if (Math.abs(rx) > mx || (g.type !== 'shaft' && Math.abs(ry) > my)) continue;
+      const pal = tableau(tableauIndex(g.x)).palette;
+      const c = pal[(g.seed * pal.length) | 0];
+      const misc = g.skin + g.seed * 0.98;
+      const a = 1 + g.flash;
+      if (g.type === 'pad') {
+        put(rx, ry + 0.3, Math.atan(terrainSlope(g.x)), 4.2, 2.0, c[0], c[1], c[2], a, 3, misc);
+      } else if (g.type === 'swirl') {
+        put(rx, ry, 0, g.r * 2, g.r * 2, c[0], c[1], c[2], a, 4, misc);
+      } else if (g.type === 'bumper') {
+        const s = g.r * 2.2 * (1 + 0.18 * g.flash);
+        put(rx, ry + Math.sin(t * 1.3 + g.seed * TAU) * 0.3, 0, s, s, c[0], c[1], c[2], a, 5, misc);
+      } else if (g.type === 'shaft') {
+        put(rx, 34 - cam.y, 0, g.w * 2.6, 84, c[0], c[1], c[2], a, 6, misc);
+      } else if (g.type === 'boost') {
+        const s = g.r * 2.4 * (1 + 0.25 * g.flash);
+        put(rx, ry, g.ang, s, s, c[0], c[1], c[2], a, 7, misc);
+      } else if (g.type === 'blot') {
+        const s = g.r * 3.0;
+        put(rx, ry + Math.sin(t * 0.9 + g.seed * TAU) * 0.5, 0, s, s, 0, 0, 0, 1, 8, misc);
+      }
+      ng++;
+    }
+
+    let no = 0;
     for (const ch of this.chunks.values()) {
       for (const o of ch.orbs) {
-        if (o.got || n >= MAX_ORBS) continue;
+        if (o.got || no >= MAX_ORBS) continue;
         const rx = o.x - cam.x, ry = o.y - cam.y;
         if (Math.abs(rx) > cam.halfW * 1.3 + 6 || Math.abs(ry) > cam.viewH * 1.3 + 6) continue;
         const s = (o.kind === 1 ? 2.9 : 2.3) * zoom;
-        iPos[n * 3] = rx; iPos[n * 3 + 1] = ry + Math.sin(t * 1.7 + o.seed * TAU) * 0.25; iPos[n * 3 + 2] = 0;
-        iSize[n * 2] = s; iSize[n * 2 + 1] = s;
-        iCol[n * 4] = 1.0; iCol[n * 4 + 1] = 0.8; iCol[n * 4 + 2] = 0.4; iCol[n * 4 + 3] = 1;
-        iKind[n * 2] = 2; iKind[n * 2 + 1] = o.seed;
-        n++;
+        put(rx, ry + Math.sin(t * 1.7 + o.seed * TAU) * 0.25, 0, s, s, 1.0, 0.8, 0.4, 1, 2, o.seed);
+        no++;
       }
     }
 
@@ -889,13 +1417,10 @@ export class World {
       const vx = this.pVX[i], vy = this.pVY[i];
       const st = this.pStretch[i];
       const sz = this.pSize[i] * (0.55 + 0.45 * f);
-      iPos[n * 3] = this.pX[i] - cam.x; iPos[n * 3 + 1] = this.pY[i] - cam.y;
-      iPos[n * 3 + 2] = st > 0 ? Math.atan2(vy, vx) : 0;
-      iSize[n * 2] = sz * (1 + Math.hypot(vx, vy) * st); iSize[n * 2 + 1] = sz;
-      iCol[n * 4] = this.pCol[i * 4]; iCol[n * 4 + 1] = this.pCol[i * 4 + 1]; iCol[n * 4 + 2] = this.pCol[i * 4 + 2];
-      iCol[n * 4 + 3] = this.pCol[i * 4 + 3] * Math.min(1, f * 3) * Math.min(1, (1 - f) * 12);
-      iKind[n * 2] = this.pKind[i]; iKind[n * 2 + 1] = 0;
-      n++;
+      put(this.pX[i] - cam.x, this.pY[i] - cam.y, st > 0 ? Math.atan2(vy, vx) : 0,
+        sz * (1 + Math.hypot(vx, vy) * st), sz,
+        this.pCol[i * 4], this.pCol[i * 4 + 1], this.pCol[i * 4 + 2],
+        this.pCol[i * 4 + 3] * Math.min(1, f * 3) * Math.min(1, (1 - f) * 12), this.pKind[i], 0);
     }
 
     this.instGeo.instanceCount = n;

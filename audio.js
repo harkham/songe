@@ -1,29 +1,10 @@
 // audio.js — Bande-son générative et réactive, entièrement synthétisée (Web Audio API).
 // Nappe harmonique filtrée par l'altitude, vent/pinceau modulé par la vitesse,
 // arpèges cristallins pentatoniques sur les envols et les lucioles.
+// La couleur harmonique (accords, gamme, densité) est fournie par le tableau courant.
 
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-
-// Une couleur harmonique par tableau : accords (5 voix, notes MIDI) + gamme pentatonique
-const MUSIC = [
-  { // Monet — ré majeur, lumineux
-    chords: [[50, 57, 61, 64, 66], [55, 59, 62, 66, 69], [47, 54, 57, 62, 66], [45, 52, 57, 61, 66]],
-    scale: [74, 76, 78, 81, 83, 86, 88, 90, 93, 95], density: 0.16,
-  },
-  { // Van Gogh — si mineur, nocturne
-    chords: [[47, 54, 57, 61, 62], [43, 50, 54, 59, 62], [40, 47, 54, 55, 62], [42, 49, 52, 57, 61]],
-    scale: [71, 74, 76, 78, 81, 83, 86, 88, 90, 93], density: 0.24,
-  },
-  { // Hokusai — gamme japonaise (in) sur ré
-    chords: [[50, 57, 58, 62, 67], [43, 50, 55, 58, 63], [46, 51, 58, 62, 67], [45, 50, 57, 58, 62]],
-    scale: [74, 75, 79, 81, 82, 86, 87, 91, 93, 94], density: 0.20,
-  },
-  { // Kandinsky — do lydien, éclatant
-    chords: [[48, 55, 59, 64, 66], [48, 57, 62, 66, 69], [52, 59, 62, 66, 67], [47, 54, 57, 62, 64]],
-    scale: [72, 74, 76, 78, 81, 84, 86, 88, 90, 93], density: 0.42,
-  },
-];
 
 const BPM = 92;
 const STEP = 60 / BPM / 2;       // croche
@@ -35,7 +16,9 @@ export class AudioEngine {
     this.bands = [0, 0, 0];      // énergie grave / médium / aigu (pour les shaders)
     this.pulse = 0;              // impulsion visuelle des notes
     this.pulseQueue = [];
-    this.style = 0;
+    this.music = null;           // { chords, scale, density } du tableau courant
+    this.danger = false;
+    this.graceOn = false;
     this.chordIdx = 0;
     this.stepIdx = 0;
     this.nextStep = 0;
@@ -46,8 +29,18 @@ export class AudioEngine {
 
   /* ------------------------------ démarrage ------------------------------ */
 
-  start() {
-    if (this.ctx) { this.ctx.resume(); return; }
+  start(music) {
+    if (this.ctx) {
+      // nouvelle partie : la musique reprend son souffle
+      const t = this.ctx.currentTime;
+      this.ctx.resume();
+      this.master.gain.cancelScheduledValues(t);
+      this.master.gain.setTargetAtTime(0.85, t, 0.4);
+      this.graceOn = false;
+      this._setMusic(music);
+      return;
+    }
+    this.music = music;
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     this.ctx = ctx;
     const now = ctx.currentTime;
@@ -101,7 +94,7 @@ export class AudioEngine {
     this._buildAir(now);
 
     this.nextStep = now + 0.3;
-    this._setChord(MUSIC[0].chords[0], 0.05);
+    this._setChord(this.music.chords[0], 0.05);
   }
 
   _impulse(dur) {
@@ -186,6 +179,13 @@ export class AudioEngine {
     this.brushFilter.type = 'bandpass'; this.brushFilter.frequency.value = 5200; this.brushFilter.Q.value = 1.4;
     this.brushGain = ctx.createGain(); this.brushGain.gain.value = 0;
     src.connect(hp).connect(this.brushFilter).connect(this.brushGain).connect(this.sum);
+    // le Blanc : grondement grave + souffle de papier
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 170; lp.Q.value = 1.2;
+    this.blancGain = ctx.createGain(); this.blancGain.gain.value = 0;
+    src.connect(lp).connect(this.blancGain).connect(this.sum);
+    const hb = ctx.createBiquadFilter(); hb.type = 'bandpass'; hb.frequency.value = 1900; hb.Q.value = 0.6;
+    this.blancHiss = ctx.createGain(); this.blancHiss.gain.value = 0;
+    src.connect(hb).connect(this.blancHiss).connect(this.sum);
     src.start();
     this.noiseBuf = src.buffer;
   }
@@ -206,6 +206,14 @@ export class AudioEngine {
       o.connect(g).connect(this.airGain); o.start(now);
       this.airOsc.push(o);
     }
+  }
+
+  // changement de tableau : nouvelle tonalité
+  _setMusic(music) {
+    this.music = music;
+    this.chordIdx = 0;
+    this.stepIdx = 0;
+    this._setChord(music.chords[0], 0.9);
   }
 
   _setChord(chord, glide) {
@@ -278,7 +286,7 @@ export class AudioEngine {
   // Envol : arpège ascendant, d'autant plus long que l'élan est fort
   takeoff(power) {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime, sc = MUSIC[this.style].scale;
+    const now = this.ctx.currentTime, sc = this.music.scale;
     const n = clamp(3 + Math.floor(power / 5), 3, 9);
     const start = (Math.random() * 3) | 0;
     for (let i = 0; i < n; i++) {
@@ -293,7 +301,7 @@ export class AudioEngine {
   // Luciole : la gamme monte tant que les collectes s'enchaînent
   collect(kind) {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime, sc = MUSIC[this.style].scale;
+    const now = this.ctx.currentTime, sc = this.music.scale;
     if (now - this.comboTime > 1.6) this.combo = (Math.random() * 3) | 0;
     this.comboTime = now;
     const k = this.combo++;
@@ -305,7 +313,7 @@ export class AudioEngine {
   // Plongeon parfait : coup sourd, accord scintillant, souffle
   perfect(chain) {
     if (!this.ctx) return;
-    const now = this.ctx.currentTime, sc = MUSIC[this.style].scale;
+    const now = this.ctx.currentTime, sc = this.music.scale;
     const up = Math.min(chain - 1, 4);
     this._thump(now, 130, 42, 0.5, 0.45);
     this._noiseBurst(now, 0.7, 5000, 500, 0.12, 0.6);
@@ -324,9 +332,128 @@ export class AudioEngine {
     this._noiseBurst(now, 0.3, 2400, 700, 0.07 * v, 0.7);
   }
 
+  // Blessure : coup sourd, craquement, deux cloches qui frottent à un demi-ton
+  hurt() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, root = this.music.scale[0] - 12;
+    this._thump(now, 170, 36, 0.7, 0.55);
+    this._noiseBurst(now, 0.3, 1400, 180, 0.22, 0.5);
+    this._bell(root, now, 0.2, 1.4, 2.6);
+    this._bell(root + 1, now + 0.02, 0.2, 1.4, 2.6);
+  }
+
+  // La toile s'efface : la gamme dégringole, la musique s'éloigne
+  death() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, sc = this.music.scale;
+    for (let i = 0; i < 7; i++) this._bell(sc[sc.length - 1 - i] - (i > 3 ? 12 : 0), now + 0.1 + i * 0.17, 0.14, 2.6, 0.8);
+    this._thump(now, 120, 30, 0.6, 1.2);
+    this.graceOn = false;
+    this.master.gain.setTargetAtTime(0.28, now, 0.9);
+  }
+
+  // Vie regagnée : accord qui s'ouvre
+  life() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, sc = this.music.scale;
+    [0, 2, 4, 7].forEach((k, i) => this._bell(sc[k], now + i * 0.07, 0.16, 2.2, 1.3));
+  }
+
+  wing() {
+    if (!this.ctx) return;
+    this._bell(this.music.scale[7], this.ctx.currentTime, 0.09, 1.0, 1.0);
+  }
+
+  // Coup d'aile : souffle bref et note claire
+  flap() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, sc = this.music.scale;
+    this._noiseBurst(now, 0.25, 500, 2600, 0.11, 0.7);
+    this._bell(sc[4], now, 0.12, 1.1, 1.0);
+    this._bell(sc[6], now + 0.06, 0.09, 1.1, 1.0);
+    this._visualPulse(now);
+  }
+
+  // État de grâce : la gamme entière s'élance
+  grace(on) {
+    if (!this.ctx) return;
+    this.graceOn = on;
+    const now = this.ctx.currentTime, sc = this.music.scale;
+    if (on) {
+      for (let i = 0; i < sc.length; i++) this._bell(sc[i], now + i * 0.045, 0.13, 2.0, 1.5);
+      this._thump(now, 90, 40, 0.4, 0.5);
+      this._noiseBurst(now, 0.9, 600, 6000, 0.1, 0.5);
+    } else {
+      this._bell(sc[2], now, 0.1, 1.6, 0.7);
+      this._bell(sc[0], now + 0.12, 0.1, 2.0, 0.7);
+    }
+  }
+
+  // Passage d'un cadre : gong
+  gate() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, root = this.music.chords[0][0];
+    this._bell(root, now, 0.26, 4.5, 0.7);
+    this._bell(root + 7, now + 0.03, 0.14, 4.0, 0.6);
+    this._bell(root + 24, now + 0.08, 0.08, 3.0, 1.2);
+    this._noiseBurst(now, 1.4, 5000, 900, 0.05, 0.4);
+  }
+
+  // Forme rebondissante : chaque forme chante sa note
+  bump(note) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, sc = this.music.scale;
+    this._bell(sc[note % sc.length], now, 0.18, 1.5, 1.6);
+    this._thump(now, 240, 110, 0.22, 0.12);
+    this._visualPulse(now);
+  }
+
+  // Fleur-trampoline : rebond qui monte
+  pad() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, sc = this.music.scale;
+    this._thump(now, 150, 430, 0.3, 0.2);
+    this._bell(sc[3], now + 0.03, 0.14, 1.4, 1.2);
+    this._visualPulse(now);
+  }
+
+  boost() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, sc = this.music.scale;
+    this._noiseBurst(now, 0.35, 700, 5200, 0.12, 0.9);
+    this._bell(sc[1], now, 0.14, 1.2, 1.4);
+    this._bell(sc[4], now + 0.05, 0.14, 1.4, 1.4);
+    this._visualPulse(now);
+  }
+
+  whoosh() {
+    if (!this.ctx) return;
+    this._noiseBurst(this.ctx.currentTime, 0.7, 300, 1700, 0.08, 0.6);
+  }
+
+  blot() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this._thump(now, 120, 46, 0.4, 0.3);
+    this._noiseBurst(now, 0.25, 700, 160, 0.14, 0.6);
+  }
+
+  defi() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, sc = this.music.scale;
+    this._bell(sc[4], now, 0.14, 1.6, 1.2);
+    this._bell(sc[7], now + 0.1, 0.14, 2.0, 1.2);
+  }
+
+  defiAll() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime, sc = this.music.scale;
+    [0, 2, 4, 5, 7, 9].forEach((k, i) => this._bell(sc[k], now + i * 0.06, 0.15, 2.4, 1.4));
+  }
+
   /* ------------------------------ mise à jour ---------------------------- */
 
-  // s : { altitude, speed, ground, hold, style, fever, vy }
+  // s : { altitude, speed, vy, ground, hold, music, fever, danger, blanc }
   update(dt, s) {
     this.pulse *= Math.exp(-dt * 5);
     if (!this.ctx) return;
@@ -335,7 +462,7 @@ export class AudioEngine {
 
     // nappe : le filtre s'ouvre avec l'altitude
     const alt = clamp(s.altitude / 70, 0, 1);
-    this.padFilter.frequency.setTargetAtTime(300 * Math.pow(2, alt * 4.1) + s.speed * 6, now, 0.18);
+    this.padFilter.frequency.setTargetAtTime((300 * Math.pow(2, alt * 4.1) + s.speed * 6) * (this.graceOn ? 2.2 : 1), now, 0.18);
     this.airGain.gain.setTargetAtTime(clamp((s.altitude - 28) / 50, 0, 1) * 0.9, now, 0.5);
 
     // vent : hauteur et volume suivent la vitesse ; le plongeon l'assombrit et le gonfle
@@ -351,12 +478,12 @@ export class AudioEngine {
     this.brushFilter.frequency.setTargetAtTime(3800 + 3500 * sp, now, 0.1);
 
     // séquenceur génératif
-    if (s.style !== this.style) {
-      this.style = s.style;
-      this.chordIdx = 0;
-      this._setChord(MUSIC[this.style].chords[0], 0.9);
-      this.stepIdx = 0;
-    }
+    if (s.music !== this.music) this._setMusic(s.music);
+    this.danger = s.danger;
+
+    // le Blanc : grondement sourd et frottement de papier quand il approche
+    this.blancGain.gain.setTargetAtTime(0.5 * s.blanc * s.blanc, now, 0.2);
+    this.blancHiss.gain.setTargetAtTime(0.05 * s.blanc, now, 0.2);
     while (this.nextStep < now + 0.15) {
       this._sequence(this.nextStep);
       this.nextStep += STEP;
@@ -378,7 +505,7 @@ export class AudioEngine {
   }
 
   _sequence(when) {
-    const m = MUSIC[this.style];
+    const m = this.music;
     const i = this.stepIdx++;
     if (i > 0 && i % STEPS_PER_CHORD === 0) {
       this.chordIdx = (this.chordIdx + 1) % m.chords.length;
@@ -387,6 +514,17 @@ export class AudioEngine {
     // pizzicati épars tirés de l'accord courant ; plus denses dans l'ivresse de vitesse
     const strong = i % 4 === 0;
     const p = m.density * (strong ? 1.5 : 0.8) + this.fever * 0.4;
+    // dernière vie : un cœur bat sous la musique
+    if (this.danger && i % 4 === 0) {
+      this._thump(when, 58, 38, 0.30, 0.20);
+      this._thump(when + STEP * 0.75, 52, 36, 0.20, 0.18);
+    }
+    // état de grâce : la gamme ruisselle à chaque croche
+    if (this.graceOn) {
+      const sc = m.scale;
+      this._bell(sc[(i * 3) % sc.length] + (i % 2 ? 12 : 0), when, 0.06, 0.7, 1.4);
+      this._visualPulse(when);
+    }
     if (Math.random() < p) {
       const tone = this.chord[(Math.random() * 5) | 0] + (Math.random() < 0.6 ? 12 : 24);
       this._bell(tone, when, strong ? 0.07 : 0.045, 0.9, 0.5);

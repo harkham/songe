@@ -1,22 +1,24 @@
-// main.js — Rendu, post-traitement, caméra cinématographique, entrées et boucle de jeu.
+// main.js — Rendu, post-traitement, caméra cinématographique, entrées, interface et boucle de jeu.
 
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { World, biomeAt, ampAt } from './world.js';
+import { World, ampAt } from './world.js';
+import { tableau, romain } from './tableaux.js';
 import { AudioEngine } from './audio.js';
 import { POST_VERT, POST_FRAG } from './shaders.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
+const $ = (id) => document.getElementById(id);
 
 /* -------------------------------------------------------------------------- */
 /*  Rendu                                                                      */
 /* -------------------------------------------------------------------------- */
 
-const canvas = document.getElementById('toile');
+const canvas = $('toile');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: false, stencil: false, powerPreference: 'high-performance' });
 renderer.setClearColor(0x000000, 1);
 
@@ -39,6 +41,10 @@ const postMat = new THREE.ShaderMaterial({
     uTime: { value: 0 },
     uAberr: { value: 0.002 },
     uFlash: { value: 0 },
+    uHurt: { value: 0 },
+    uDanger: { value: 0 },
+    uGrace: { value: 0 },
+    uBlanc: { value: new THREE.Vector2(-1, 0) },
     uShock: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
     uShockCol: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
   },
@@ -70,7 +76,7 @@ function adaptResolution(dtReal) {
   else if (frameAvg < 17.6) { fastTime += dtReal; slowTime = 0; }
   else { slowTime = 0; fastTime = 0; }
   if (slowTime > 1.2 && pixelRatio > 0.5) {
-    if (fastTime === 0 && pixelRatio < MAX_PR) upscaleLocked = true;
+    if (pixelRatio < MAX_PR) upscaleLocked = true;
     pixelRatio = Math.max(0.5, pixelRatio * 0.82);
     slowTime = 0; frameAvg = 16.7;
     resize();
@@ -105,12 +111,13 @@ function updateCamera(dt, snap) {
   cam.halfH += (targetH - cam.halfH) * (snap ? 1 : damp(targetH > cam.halfH ? 3.2 : 1.3, dt));
 
   // coup de zoom élastique (plongeon parfait)
+  if (snap) { cam.punch = 0; cam.punchV = 0; cam.shake = 0; }
   cam.punchV += (-130 * cam.punch - 15 * cam.punchV) * dt;
   cam.punch += cam.punchV * dt;
   cam.viewH = cam.halfH * (1 - 0.085 * cam.punch);
   cam.halfW = cam.viewH * aspect;
 
-  let ty = Math.max(floor + cam.halfH, v.y - cam.halfH * 0.62);
+  const ty = Math.max(floor + cam.halfH, v.y - cam.halfH * 0.62);
   cam.y += (ty - cam.y) * (snap ? 1 : damp(5, dt));
   if (v.y - cam.y > cam.viewH * 0.88) cam.y = v.y - cam.viewH * 0.88;
   const tx = v.x + cam.halfW * 0.34;
@@ -121,11 +128,10 @@ function updateCamera(dt, snap) {
   cam.roll += (rollT - cam.roll) * (snap ? 1 : damp(2.6, dt));
 
   cam.shake *= Math.exp(-dt * 9);
-  const sx = (Math.random() - 0.5) * cam.shake, sy = (Math.random() - 0.5) * cam.shake;
-
   camera.left = -cam.halfW; camera.right = cam.halfW;
   camera.top = cam.viewH; camera.bottom = -cam.viewH;
-  camera.position.x = sx; camera.position.y = sy;
+  camera.position.x = (Math.random() - 0.5) * cam.shake;
+  camera.position.y = (Math.random() - 0.5) * cam.shake;
   camera.rotation.z = cam.roll;
   camera.updateProjectionMatrix();
 }
@@ -135,8 +141,6 @@ function updateCamera(dt, snap) {
 /* -------------------------------------------------------------------------- */
 
 const SHOCK_LIFE = 1.3, SHOCK_SPEED = 30;
-// pigment dominant projeté par tableau, puis sa réplique dorée
-const SHOCK_COLORS = [[1.0, 0.50, 0.66], [1.0, 0.82, 0.18], [0.97, 0.95, 0.88], [0.90, 0.20, 0.14]];
 const SHOCK_GOLD = [1.0, 0.76, 0.30];
 const shocks = [];
 function addShock(x, y, color, power, delay = 0) {
@@ -160,38 +164,184 @@ function updateShocks(dt) {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Entrées : un seul bouton                                                   */
+/*  Interface : menu, affichage discret, cartel, fin de partie                 */
 /* -------------------------------------------------------------------------- */
 
-let entered = false;
+let state = 'titre';            // 'titre' | 'jeu' | 'fin'
+const ui = {
+  accueil: $('accueil'), hud: $('hud'), vies: $('vies'), sursis: $('sursis'), ailes: $('ailes'),
+  score: $('score'), defis: $('defis'), grace: $('grace'), cartel: $('cartel'), fin: $('fin'), voile: $('voile'),
+};
+const DEFI_ICONS = { parfaits: 'i-goutte', lumieres: 'i-etoile', altitude: 'i-aile', rubans: 'i-ruban', regle: 'i-spirale' };
+const shown = {};               // dernier état écrit dans le DOM (évite les écritures inutiles)
+
+function buildHud() {
+  ui.vies.innerHTML = Array.from({ length: world.maxLives }, () => '<i class="vie"></i>').join('');
+  ui.ailes.innerHTML = '<i class="aile"></i>'.repeat(3);
+  ui.defis.innerHTML = world.defis.map((d) =>
+    `<span class="defi"><svg viewBox="0 0 24 24"><use href="#${DEFI_ICONS[d.type]}"/></svg></span>`).join('');
+  for (const k in shown) delete shown[k];
+}
+
+function set(key, value, apply) {
+  if (shown[key] === value) return;
+  shown[key] = value;
+  apply(value);
+}
+
+function updateHud() {
+  set('lives', world.lives, (n) => [...ui.vies.children].forEach((el, i) => el.classList.toggle('pleine', i < n)));
+  set('sursis', Math.round(100 * world.lifeLights / world.lifeGoal), (p) => ui.sursis.style.setProperty('--p', p + '%'));
+  set('wings', world.wings, (n) => [...ui.ailes.children].forEach((el, i) => el.classList.toggle('pleine', i < n)));
+  set('wingPart', world.wingLights, (n) => {
+    [...ui.ailes.children].forEach((el, i) => el.style.setProperty('--p', i === world.wings ? Math.round(100 * n / 6) + '%' : '0%'));
+  });
+  set('score', Math.floor(world.score), (n) => { ui.score.firstChild.textContent = n.toLocaleString('fr-FR'); });
+  set('x2', world.grace > 0, (on) => ui.score.classList.toggle('double', on));
+  const g = world.grace > 0 ? world.grace / 6.5 : world.graceMeter;
+  set('grace', Math.round(g * 100), (p) => ui.grace.style.setProperty('--p', p + '%'));
+  set('enGrace', world.grace > 0, (on) => ui.grace.classList.toggle('active', on));
+  world.defis.forEach((d, i) => {
+    const el = ui.defis.children[i];
+    if (!el) return;
+    set('defi' + i, d.done ? 100 : Math.round(100 * Math.min(1, d.val / d.goal)), (p) => {
+      el.style.setProperty('--p', p + '%');
+      el.classList.toggle('fait', p >= 100);
+    });
+  });
+}
+
+function pop(el) {
+  el.classList.remove('pop');
+  void el.offsetWidth;            // relance l'animation
+  el.classList.add('pop');
+}
+
+let cartelTimer = 0;
+function showCartel(i) {
+  const t = tableau(i);
+  ui.cartel.querySelector('.num').textContent = romain(i + 1);
+  ui.cartel.querySelector('.titre').textContent = t.titre;
+  ui.cartel.querySelector('.tech').textContent = `d’après ${t.peintre} · ${t.technique}`;
+  ui.cartel.classList.add('visible');
+  clearTimeout(cartelTimer);
+  cartelTimer = setTimeout(() => ui.cartel.classList.remove('visible'), 5200);
+}
+
+// Transition : un voile de toile vierge recouvre l'écran le temps de changer de scène
+let veiling = false;
+function withVeil(fn) {
+  if (veiling) return;
+  veiling = true;
+  ui.voile.classList.add('on');
+  setTimeout(() => {
+    fn();
+    shocks.length = 0;
+    hurtFx = 0; flash = 0; aberrPulse = 0; hitStop = 0;
+    updateCamera(0, true);
+    ui.voile.classList.remove('on');
+    veiling = false;
+  }, 480);
+}
+
+function startGame(mode) {
+  audio.start(tableau(0).music);
+  withVeil(() => {
+    world.autopilot = false;
+    world.reset(mode);
+    state = 'jeu';
+    held.clear();
+    ui.accueil.classList.add('parti');
+    ui.fin.classList.remove('visible');
+    document.body.classList.add('en-jeu');
+    ui.hud.className = 'visible ' + mode;
+    buildHud();
+    showCartel(0);
+  });
+}
+
+function toMenu() {
+  withVeil(() => {
+    world.autopilot = true;
+    world.reset('paisible');
+    state = 'titre';
+    held.clear();
+    ui.accueil.classList.remove('parti');
+    ui.fin.classList.remove('visible');
+    ui.cartel.classList.remove('visible');
+    ui.hud.className = '';
+    document.body.classList.remove('en-jeu');
+  });
+}
+
+const RECORD_KEY = 'atelier-onirique.record';
+function readRecord() {
+  try { return Number(localStorage.getItem(RECORD_KEY)) || 0; } catch { return 0; }
+}
+function gameOver() {
+  state = 'fin';
+  held.clear();
+  const score = Math.floor(world.score);
+  const best = readRecord();
+  if (score > best) { try { localStorage.setItem(RECORD_KEY, String(score)); } catch { /* stockage indisponible */ } }
+  const n = world.tabIndex + 1;
+  $('fin-toiles').textContent = `${n} toile${n > 1 ? 's' : ''}`;
+  $('fin-dernier').textContent = `« ${tableau(world.tabIndex).titre} »`;
+  $('fin-distance').textContent = `${Math.floor(world.player.x).toLocaleString('fr-FR')} m`;
+  $('fin-lumieres').textContent = world.stats.lights.toLocaleString('fr-FR');
+  $('fin-parfaits').textContent = `${world.stats.perfects} (série de ${world.stats.bestChain})`;
+  $('fin-score').textContent = score.toLocaleString('fr-FR');
+  $('fin-record').textContent = score > best ? 'nouveau record' : `record : ${best.toLocaleString('fr-FR')}`;
+  // le Blanc finit de balayer la toile, puis le bilan apparaît sur la toile vierge
+  setTimeout(() => {
+    if (state !== 'fin') return;
+    ui.hud.className = '';
+    ui.fin.classList.add('visible');
+    document.body.classList.remove('en-jeu');
+    $('repeindre').focus();
+  }, 1900);
+}
+
+$('paisible').addEventListener('click', () => { if (state === 'titre') startGame('paisible'); });
+$('survie').addEventListener('click', () => { if (state === 'titre') startGame('survie'); });
+$('repeindre').addEventListener('click', () => { if (state === 'fin') startGame(world.mode); });
+$('menu').addEventListener('click', () => { if (state === 'fin') toMenu(); });
+
+/* -------------------------------------------------------------------------- */
+/*  Entrées : maintenir pour plonger, relâcher pour s'envoler,                 */
+/*  appui bref en vol (ou flèche haut / clic droit) pour un coup d'aile        */
+/* -------------------------------------------------------------------------- */
+
 const held = new Set();
-const press = (k) => { if (entered) { held.add(k); world.inputHold = true; } };
-const release = (k) => { held.delete(k); world.inputHold = held.size > 0; };
+let pressStart = 0;
+function press(k) {
+  if (state !== 'jeu') return;
+  if (held.size === 0) { pressStart = performance.now(); world.press(); }
+  held.add(k);
+}
+function release(k) {
+  if (!held.delete(k) || held.size > 0) return;
+  if (state === 'jeu') world.release((performance.now() - pressStart) / 1000); else world.inputHold = false;
+}
 
 window.addEventListener('keydown', (e) => {
-  if (e.code !== 'Space') return;
-  if (entered) e.preventDefault();
-  if (!e.repeat) press('key');
+  if (e.code === 'Escape' && state === 'jeu') { toMenu(); return; }
+  if (state !== 'jeu' || e.repeat) return;
+  if (e.code === 'Space') { e.preventDefault(); press('key'); }
+  else if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'KeyZ') { e.preventDefault(); world.flap(); }
 });
 window.addEventListener('keyup', (e) => { if (e.code === 'Space') release('key'); });
-canvas.addEventListener('pointerdown', (e) => { e.preventDefault(); press('p' + e.pointerId); });
+canvas.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (e.button === 2) { if (state === 'jeu') world.flap(); } else press('p' + e.pointerId);
+});
 window.addEventListener('pointerup', (e) => release('p' + e.pointerId));
 window.addEventListener('pointercancel', (e) => release('p' + e.pointerId));
 window.addEventListener('blur', () => { held.clear(); world.inputHold = false; });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-const accueil = document.getElementById('accueil');
-document.getElementById('entrer').addEventListener('click', () => {
-  if (entered) return;
-  entered = true;
-  world.autopilot = false;
-  audio.start();
-  accueil.classList.add('parti');
-  document.body.classList.add('en-jeu');
-});
-
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) audio.suspend(); else if (entered) audio.resume();
+  if (document.hidden) audio.suspend(); else if (state !== 'titre') audio.resume();
 });
 
 /* -------------------------------------------------------------------------- */
@@ -202,6 +352,56 @@ let last = performance.now();
 let hitStop = 0;        // gel dramatique (secondes réelles restantes)
 let aberrPulse = 0;
 let flash = 0;
+let hurtFx = 0;
+
+function handleEvents(events) {
+  for (const e of events) {
+    switch (e.type) {
+      case 'takeoff': audio.takeoff(e.power); break;
+      case 'collect': audio.collect(e.kind); break;
+      case 'land':
+        if (e.perfect) {
+          addShock(e.x, e.y, tableau(world.tabIndex).shock, 1);
+          addShock(e.x, e.y, SHOCK_GOLD, 0.7, 0.14);
+          hitStop = 0.1; cam.punchV += 9; cam.shake = 0.45; aberrPulse = 1; flash = 1;
+          audio.perfect(e.chain);
+        } else {
+          cam.shake = Math.min(e.violent ? 0.7 : 0.3, e.impact * 0.014);
+          audio.land(e.impact);
+        }
+        break;
+      case 'hurt':
+        hurtFx = 1; hitStop = 0.16; cam.shake = 1.1; aberrPulse = 1;
+        audio.hurt();
+        pop(ui.vies);
+        break;
+      case 'death': audio.death(); gameOver(); break;
+      case 'life': audio.life(); pop(ui.vies); break;
+      case 'wing': audio.wing(); pop(ui.ailes); break;
+      case 'flap': audio.flap(); cam.punchV += 3; break;
+      case 'grace':
+        addShock(world.view.x, world.view.y, SHOCK_GOLD, 1);
+        flash = 1; aberrPulse = 0.8; cam.punchV += 7;
+        audio.grace(true);
+        break;
+      case 'graceEnd': audio.grace(false); break;
+      case 'gate':
+        if (state === 'jeu') showCartel(e.index);
+        flash = 0.8; aberrPulse = 0.6;
+        audio.gate();
+        if (state === 'jeu') buildHud();
+        break;
+      case 'bump': audio.bump(e.note); cam.shake = 0.3; aberrPulse = Math.max(aberrPulse, 0.4); break;
+      case 'pad': audio.pad(); cam.punchV += 4; break;
+      case 'boost': audio.boost(); cam.punchV += 5; aberrPulse = Math.max(aberrPulse, 0.5); break;
+      case 'swirl':
+      case 'shaft': audio.whoosh(); break;
+      case 'blotPop': audio.blot(); cam.shake = 0.4; break;
+      case 'defi': audio.defi(); if (ui.defis.children[e.index]) pop(ui.defis.children[e.index]); break;
+      case 'defiAll': audio.defiAll(); pop(ui.ailes); break;
+    }
+  }
+}
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -218,48 +418,35 @@ function frame(now) {
   }
   const dt = dtReal * timeScale;
 
-  const events = world.update(dt, cam);
+  handleEvents(world.update(dt, cam));
   const v = world.view;
-  for (const e of events) {
-    if (e.type === 'takeoff') {
-      audio.takeoff(e.power);
-    } else if (e.type === 'collect') {
-      audio.collect(e.kind);
-    } else if (e.type === 'land') {
-      if (e.perfect) {
-        const bi = biomeAt(e.x);
-        addShock(e.x, e.y, SHOCK_COLORS[bi.mix > 0.5 ? bi.b : bi.a], 1);
-        addShock(e.x, e.y, SHOCK_GOLD, 0.7, 0.14);
-        hitStop = 0.1;
-        cam.punchV += 9;
-        cam.shake = 0.45;
-        aberrPulse = 1;
-        flash = 1;
-        audio.perfect(e.chain);
-      } else {
-        cam.shake = Math.min(0.3, e.impact * 0.012);
-        audio.land(e.impact);
-      }
-    }
-  }
+  const survie = world.mode === 'survie' && state !== 'titre';
 
-  const bi = biomeAt(v.x);
   audio.update(dtReal, {
     altitude: v.y, speed: v.speed, vy: v.vy, ground: v.ground, hold: world.hold,
-    style: bi.mix > 0.5 ? bi.b : bi.a, fever: world.fever,
+    music: tableau(world.tabIndex).music, fever: Math.max(world.fever, world.grace > 0 ? 1 : 0),
+    danger: survie && world.alive && world.lives === 1,
+    blanc: survie && world.alive ? clamp(1 - (world.player.x - world.blancX) / 60, 0, 1) : 0,
+    alive: world.alive,
   });
 
   updateCamera(dtReal, false);
   world.sync(cam, audio);
   updateShocks(dtReal);
+  if (state === 'jeu') updateHud();
 
   aberrPulse *= Math.exp(-dtReal * 4.5);
   flash *= Math.exp(-dtReal * 7);
+  hurtFx *= Math.exp(-dtReal * 2.2);
   const pu = postMat.uniforms;
   pu.uTime.value = now / 1000;
   pu.uAberr.value = 0.0016 + 0.0022 * clamp(v.speed / 60, 0, 1) + 0.002 * world.fever + 0.012 * aberrPulse;
   pu.uFlash.value = flash;
-  bloom.strength = 0.6 + 0.3 * aberrPulse;
+  pu.uHurt.value = hurtFx;
+  pu.uDanger.value = survie && world.alive && world.lives === 1 ? 0.6 + 0.4 * Math.sin(now / 1000 * 4.2) : 0;
+  pu.uGrace.value = world.uniforms.uGrace.value;
+  pu.uBlanc.value.set(0.5 + (world.blancX - cam.x) / (2 * cam.halfW), survie ? 1 : 0);
+  bloom.strength = 0.6 + 0.3 * aberrPulse + 0.25 * world.uniforms.uGrace.value;
 
   composer.render();
 }

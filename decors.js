@@ -111,7 +111,7 @@ vec3 kleeTile(vec2 p, vec2 size, out vec2 c){
 vec3 seuratDot(vec3 base, float r){
   float k = fract(r*7.13);
   vec3 c = base*mix(vec3(1.14,1.0,0.84), vec3(0.84,0.98,1.16), step(0.5,k));
-  c = mix(c, vec3(1.0) - base*0.9, step(0.90,k)*0.55);        // touche complémentaire
+  c = mix(c, vec3(1.0) - base*0.9, step(0.94,k)*0.30);        // touche complémentaire, discrète
   c = mix(c, vec3(1.0,0.97,0.86), step(k,0.12)*0.5);           // touche de lumière
   return c*(0.90 + 0.2*fract(r*3.7));
 }
@@ -188,19 +188,22 @@ vec3 skySeurat(vec2 q, vec2 off){
 /* MUNCH : bandes ondulantes d'un ciel de sang et de feu */
 vec3 skyMunch(vec2 q, vec2 off){
   float t = uTime;
-  float y = q.y + 1.7*sin(q.x*0.11 + 0.8*sin(q.x*0.045 + t*0.04))
-          + 1.1*fbm3(q*vec2(0.05,0.10) + vec2(t*0.01, 0.0));
-  float s = y*0.62;
+  float y = q.y + 2.4*sin(q.x*0.09 + 0.9*sin(q.x*0.04 + t*0.04))
+          + 1.6*fbm3(q*vec2(0.04,0.09) + vec2(t*0.01, 0.0));
+  float s = y*0.85;
   float band = floor(s), fs = fract(s);
+  float hb = hash11(band*1.9 + 0.4);
   float dir = (mod(band,2.0) < 1.0) ? 1.0 : -1.0;
-  vec2 bs = brushStroke(q.x + band*3.7 + t*0.25*dir, fs, band, 5.0 + 4.0*hash11(band));
-  vec3 col = munchPal(hash11(band*1.9 + 0.4) + bs.y*0.34);
+  vec2 bs = brushStroke(q.x + band*3.7 + t*0.25*dir, fs, band, 9.0 + 7.0*hb);
+  // une teinte par bande ; chaque touche n'en varie que la valeur
+  vec3 col = munchPal(hb)*(0.84 + 0.28*bs.y);
+  col = mix(col, munchPal(hb + 0.17), step(0.84,bs.y)*0.55);
   float tt = clamp(q.y/17.0, 0.0, 1.0);
   col = mix(col, vec3(1.0,0.86,0.45), smoothstep(0.35,0.0,tt)*0.55);     // l'horizon s'embrase
   col = mix(col, vec3(0.16,0.20,0.36), smoothstep(0.6,1.1,tt)*0.6);      // le zénith s'éteint
-  col = mix(col*0.55, col, mix(0.5,1.0,bs.x));
-  float bris = snoise(vec2(q.x*0.5, fs*7.0 + band*3.1));
-  col *= 1.0 + 0.08*bris;
+  col = mix(col*0.62, col, mix(0.55,1.0,bs.x));
+  float bris = snoise(vec2(q.x*0.35, fs*7.0 + band*3.1));
+  col *= 1.0 + 0.09*bris;
   col *= 1.0 + impasto(bs.x*(0.8 + 0.2*bris), q)*0.3;
   return col;
 }
@@ -580,9 +583,13 @@ vec3 terrTurner(vec2 p, float hn){
                  turnerSea(max(d2.c.y - 0.2,0.0), n + (d2.rnd - 0.5)*0.7), d2.blob*0.94);
   float foam = snoise(vec2(p.x*0.8 - t*0.2, dep*2.5)) + 0.4*snoise(vec2(p.x*2.6, dep*5.0));
   col = mix(col, vec3(0.95,0.92,0.84), smoothstep(0.55,0.95,foam)*smoothstep(2.2,0.0,dep)*0.75);
+  // remous sombres et reflets du soleil couchés sur l'eau
+  col *= 0.80 + 0.34*snoise(vec2(p.x*0.33 - t*0.10, dep*1.5));
+  float glint = snoise(vec2(p.x*0.5 + t*0.08, dep*4.2));
+  col = mix(col, vec3(1.04,0.86,0.50), smoothstep(0.35,0.85,glint)*smoothstep(4.5,0.2,dep)*0.6);
   float bristle = snoise(vec2(p.x*0.8, p.y*9.0));
-  col *= 0.96 + 0.04*bristle;
-  col += impasto((0.5 + 0.5*d2.blob)*(0.8 + 0.2*bristle), p)*0.07;
+  col *= 0.95 + 0.05*bristle;
+  col += impasto((0.5 + 0.5*d2.blob)*(0.8 + 0.2*bristle), p)*0.09;
   return mix(col, vec3(0.95,0.90,0.74), smoothstep(0.14,0.0,dep)*0.6);
 }
 
@@ -639,12 +646,11 @@ vec3 terrKorin(vec2 p, float hn){
 vec3 terrPollock(vec2 p, float hn){
   float sd = gSeed + 0.5;
   vec2 o = vec2(p.x, p.y*1.4) + 40.0;
-  vec3 col = seedPal(0.80, sd)*0.32 + 0.04;
-  col = mix(col, seedPal(0.15, sd), drip(o*1.2, 1.0, sd));
-  col = mix(col, vec3(0.95,0.93,0.86), drip(o, 2.0, sd));
-  col = mix(col, vec3(0.05,0.04,0.05), drip(o*0.85, 0.0, sd));
-  col = mix(col, seedPal(0.62, sd), drip(o*1.5, 3.0, sd));
-  col = mix(col, col*0.4, smoothstep(4.0,18.0,p.y));
+  vec3 col = seedPal(0.80, sd)*0.20 + 0.03;
+  col = mix(col, seedPal(0.15, sd)*0.8, drip(o*1.2, 1.0, sd)*0.9);
+  col = mix(col, vec3(0.86,0.84,0.78), drip(o, 2.0, sd)*0.7);
+  col = mix(col, vec3(0.03,0.025,0.03), drip(o*0.85, 0.0, sd));
+  col = mix(col, col*0.35, smoothstep(3.0,16.0,p.y));
   return mix(col, vec3(0.95,0.93,0.86), smoothstep(0.14,0.04,p.y));
 }
 

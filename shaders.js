@@ -492,7 +492,7 @@ vec4 layerGeo(int i, out vec2 lq){
   float sf = softOf(uStyleA);
   if(uSeamOn > 0.5){
     // les silhouettes se rejoignent en douceur de part et d'autre de la frontière
-    float mw = smoothstep(-9.0, 9.0, vLocal.x - uSeam);
+    float mw = smoothstep(-1.6, 1.6, vLocal.x - uSeam);
     sh = mix(sh, layerShape(uStyleB, x, seed, i), mw);
     sf = mix(sf, softOf(uStyleB), mw);
   }
@@ -1116,13 +1116,126 @@ void main(){
 
 export const PARTICLE_FRAG = /* glsl */ `
 precision highp float;
+#define TAU 6.28318530718
 uniform float uTime;
 varying vec2 vUv;
 varying vec4 vColor;
 varying vec2 vKind;
+
+vec3 pal7(float h){
+  float i = floor(fract(h)*7.0);
+  if(i < 1.0) return vec3(0.84,0.17,0.13);
+  if(i < 2.0) return vec3(0.97,0.78,0.10);
+  if(i < 3.0) return vec3(0.11,0.23,0.60);
+  if(i < 4.0) return vec3(0.93,0.47,0.12);
+  if(i < 5.0) return vec3(0.45,0.22,0.52);
+  if(i < 6.0) return vec3(0.18,0.55,0.56);
+  return vec3(0.90,0.35,0.50);
+}
+
+// Objets propres aux peintres. vColor.a = 1 + éclat (quand l'esprit vient de les toucher).
+vec4 gadget(float kind){
+  const vec3 BLK = vec3(0.07,0.06,0.08);
+  vec2 u = vUv;
+  float r = length(u), ang = atan(u.y, u.x);
+  float skin = floor(vKind.y), sd = fract(vKind.y);
+  float hit = vColor.a - 1.0;
+  vec3 col = vec3(0.0);
+  float a = 0.0, add = 0.0;
+
+  if(kind < 3.5){
+    // fleur-trampoline : nénuphar (Monet) ou fleur de prunier (Kōrin)
+    float pad = length(u*vec2(1.0,2.2));
+    a = smoothstep(1.0,0.90,pad);
+    col = mix(vec3(0.20,0.46,0.30), vec3(0.56,0.76,0.42), smoothstep(0.95,0.2,pad));
+    col = mix(col, vec3(0.10,0.25,0.18), smoothstep(0.05,0.0,abs(u.y*2.2 - u.x*0.5))*step(0.0,u.x)*0.6);
+    vec2 fp = (u - vec2(0.0,0.20))*vec2(2.4,3.0);
+    float fl = length(fp);
+    float pet = 0.80 + 0.20*cos(5.0*atan(fp.y,fp.x) + uTime*0.5);
+    vec3 fc = (skin < 0.5) ? mix(vec3(1.0,0.58,0.74), vec3(1.4,1.12,1.18), smoothstep(0.9,0.1,fl))
+                           : mix(vec3(0.86,0.16,0.20), vec3(1.4,1.20,1.10), smoothstep(0.9,0.1,fl));
+    float fm = smoothstep(pet, pet - 0.2, fl);
+    col = mix(col, fc*(1.0 + hit), fm);
+    a = max(a, fm);
+    add = exp(-dot(u,u)*2.2)*(0.22 + 0.6*hit)*(0.75 + 0.25*sin(uTime*3.0 + sd*40.0));
+    return vec4(col*a + vec3(1.0,0.75,0.8)*add*(1.0 - a), a);
+  }
+  if(kind < 4.5){
+    // tourbillon : trois bras de touches qui tournent
+    float sp = fract(ang/TAU*3.0 + r*2.2 - uTime*0.45);
+    float arm = smoothstep(0.0,0.15,sp)*smoothstep(0.60,0.30,sp);
+    float dash = 0.55 + 0.45*sin(ang*9.0 - uTime*2.0 + r*14.0);
+    a = arm*dash*smoothstep(1.0,0.75,r)*smoothstep(0.05,0.30,r)*(0.85 + hit);
+    col = mix(vColor.rgb, vec3(1.25,1.20,0.95), smoothstep(0.6,0.1,r));
+    return vec4(col*a, a*0.55);
+  }
+  if(kind < 5.5){
+    // forme rebondissante
+    if(skin < 0.5){
+      // Kandinsky : cercles concentriques
+      a = smoothstep(0.93,0.88,r);
+      float rr = r*4.0;
+      col = pal7(sd*7.0 + floor(rr)*0.29);
+      col = mix(BLK, col, smoothstep(0.0,0.14,min(fract(rr), 1.0 - fract(rr))));
+      col = mix(col, BLK, smoothstep(0.80,0.84,r));
+    } else if(skin < 1.5){
+      // Klimt : médaillon d'or à spirale
+      a = smoothstep(0.93,0.88,r);
+      float sp = abs(fract(ang/TAU + r*2.6 - uTime*0.08) - 0.5);
+      col = mix(vec3(0.95,0.72,0.26), vec3(0.34,0.19,0.05), smoothstep(0.33,0.44,sp));
+      col = mix(col, vec3(0.30,0.17,0.05), smoothstep(0.80,0.84,r));
+      col += vec3(0.5,0.38,0.12)*max(0.0, sin(uTime*2.5 + ang*3.0))*0.25;
+    } else if(skin < 2.5){
+      // Seurat : ombrelle
+      float dome = step(-0.12,u.y);
+      a = smoothstep(0.93,0.88,r)*dome;
+      float seg = floor((ang/3.14159 + 0.0)*7.0);
+      col = mix(vec3(0.95,0.46,0.20), vec3(0.96,0.88,0.70), mod(seg,2.0));
+      col *= 0.82 + 0.18*smoothstep(0.9,0.2,r);
+      col = mix(col, vec3(0.30,0.20,0.14), smoothstep(0.86,0.90,r));
+      float pole = smoothstep(0.045,0.02,abs(u.x))*step(u.y,-0.10)*step(-0.92,u.y);
+      col = mix(col, vec3(0.30,0.20,0.14), pole);
+      a = max(a, pole);
+    } else {
+      // Matisse : feuille découpée
+      float R = 0.60 + 0.28*cos(5.0*ang + sd*TAU);
+      a = smoothstep(R, R - 0.05, r);
+      col = vColor.rgb;
+    }
+    col *= 1.0 + 0.9*hit;
+    return vec4(col*a, a);
+  }
+  if(kind < 6.5){
+    // colonne d'air ascendant : faisceau et stries qui montent
+    float beam = smoothstep(1.0,0.15,abs(u.x));
+    float st = 0.5 + 0.5*sin(u.y*26.0 - uTime*5.0 + sin(u.x*5.0 + u.y*9.0)*2.0);
+    float streak = smoothstep(0.55,1.0,st)*smoothstep(0.9,0.2,abs(u.x));
+    a = (beam*0.10 + streak*0.24)*smoothstep(1.0,0.55,abs(u.y))*(1.0 + hit);
+    return vec4(vec3(1.0,0.84,0.52)*a, a*0.55);
+  }
+  if(kind < 7.5){
+    // flèche de Klee
+    float dS = max(abs(u.y) - 0.15, max(-0.85 - u.x, u.x - 0.25));
+    float dH = max(0.18 - u.x, abs(u.y) - (0.90 - u.x)*0.72);
+    float d = min(dS, dH);
+    a = smoothstep(0.03,-0.03,d);
+    col = mix(vColor.rgb, vec3(1.25,1.0,0.5), 0.5 + 0.5*sin(uTime*6.0 - u.x*7.0));
+    col = mix(BLK, col, smoothstep(-0.03,-0.10,d));
+    col *= 1.0 + hit;
+    return vec4(col*a, a);
+  }
+  // tache d'encre : noire, bords vivants, liseré cramoisi pour dire le danger
+  float edge = 0.60 + 0.06*sin(ang*5.0 + uTime*1.3 + sd*30.0) + 0.05*sin(ang*9.0 - uTime*2.1) + 0.05*sin(ang*3.0 + sd*11.0);
+  a = smoothstep(edge, edge - 0.07, r);
+  col = vec3(0.05,0.03,0.07) + vec3(0.55,0.05,0.12)*smoothstep(edge - 0.28, edge, r)*0.85;
+  float aura = exp(-max(r - edge, 0.0)*7.0)*0.40*(0.75 + 0.25*sin(uTime*4.0 + sd*20.0));
+  return vec4(col*a + vec3(0.45,0.02,0.10)*aura*(1.0 - a), max(a, aura*0.7));
+}
+
 void main(){
   float r = length(vUv);
   float A = vColor.a;
+  if(vKind.x > 2.5){ gl_FragColor = gadget(vKind.x); return; }
   if(vKind.x < 0.5){
     // goutte de pigment
     float a = smoothstep(1.0,0.72,r)*A;
@@ -1174,6 +1287,10 @@ uniform float uPixelRatio;
 uniform float uTime;
 uniform float uAberr;
 uniform float uFlash;
+uniform float uHurt;          // blessure : la couleur se retire
+uniform float uDanger;        // dernière vie : le bord saigne
+uniform float uGrace;         // état de grâce : tout vire à l'or
+uniform vec2  uBlanc;         // (x écran du front de toile vierge, actif)
 uniform vec4  uShock[4];      // (centre uv, rayon, force)
 uniform vec3  uShockCol[4];
 varying vec2 vUv;
@@ -1214,11 +1331,30 @@ void main(){
   vec3 over = max(col - 0.78, 0.0);
   col = min(col, 0.78) + 0.22*tanh(over/0.22);
 
+  // --- état de grâce : lumière d'or
+  col = mix(col, col*vec3(1.14,1.02,0.78) + vec3(0.07,0.045,0.0), uGrace*0.65);
+
   // --- vignettage organique (bords irréguliers, teinte sépia)
   vec2 vc = (vUv - 0.5)*vec2(1.05,1.25);
   float vn = 0.06*snoise(vUv*2.3 + uTime*0.02) + 0.02*snoise(vUv*9.0);
   float vig = smoothstep(0.40,0.95, length(vc) + vn);
   col = mix(col, col*vec3(0.46,0.37,0.34), vig*0.8);
+
+  // --- blessure : la couleur se retire, le bord saigne
+  col = mix(col, vec3(luma(col))*vec3(1.05,0.92,0.85), uHurt*0.6);
+  col = mix(col, vec3(0.48,0.03,0.06), smoothstep(0.30,0.95, length(vc) + vn)*max(uHurt*0.85, uDanger*0.38));
+
+  // --- le Blanc : la toile vierge ronge la peinture depuis la gauche
+  if(uBlanc.y > 0.5){
+    float bn = 0.06*snoise(vec2(vUv.y*5.0, uTime*0.3)) + 0.025*snoise(vec2(vUv.y*17.0, uTime*0.7 + 3.0))
+             + 0.012*snoise(vUv*vec2(40.0,60.0));
+    float dx = vUv.x - uBlanc.x + bn;                       // > 0 : en avant du front
+    vec3 paper = vec3(0.93,0.90,0.83);
+    // la peinture pâlit à l'approche, coule au bord, puis il ne reste que la toile
+    col = mix(col, mix(vec3(luma(col)), paper, 0.55), smoothstep(0.24,0.0,dx)*0.6);
+    float drips = smoothstep(0.06,0.0, dx - 0.05*max(0.0, snoise(vec2(vUv.y*40.0, 1.0))));
+    col = mix(col, paper, max(smoothstep(0.02,-0.03,dx), drips*0.85));
+  }
 
   // --- grain de toile : trame tissée + dent du papier + grain vivant
   vec2 px = gl_FragCoord.xy/uPixelRatio;
