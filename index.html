@@ -68,12 +68,18 @@
       box-shadow: 0 0 46px rgba(255, 196, 104, .38), inset 0 0 18px rgba(255, 214, 130, .14);
       letter-spacing: .16em;
     }
-    .aide {
-      margin: 0; text-align: center; font-size: clamp(.82rem, 1.5vw, 1rem); font-style: italic;
-      letter-spacing: .08em; line-height: 1.7; opacity: .78;
+    .gestes {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: clamp(1.2rem, 3vw, 2.8rem);
+      margin: 0; padding: 0 1rem; list-style: none; max-width: min(62rem, 100%);
       animation: eclore 2.6s .9s cubic-bezier(.2, .7, .2, 1) both;
     }
-    .aide b { font-weight: 500; font-style: normal; letter-spacing: .14em; color: var(--or); }
+    .gestes li {
+      display: flex; flex-direction: column; align-items: center; gap: .55em; width: 15em;
+      text-align: center; font-size: clamp(.8rem, 1.4vw, .95rem); font-style: italic; letter-spacing: .05em; line-height: 1.5; opacity: .85;
+    }
+    .gestes b { font-weight: 500; font-style: normal; font-size: .92em; letter-spacing: .2em; text-transform: uppercase; color: var(--or); }
+    .gestes svg { width: 2.8em; height: 2.8em; fill: none; stroke: var(--or); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    @media (max-height: 560px) { .gestes svg { display: none; } }
 
     /* --------------------------- affichage en jeu ------------------------- */
     #hud {
@@ -84,7 +90,20 @@
     #hud.visible { opacity: 1; }
     #hud .gauche { position: absolute; left: clamp(14px, 2.4vw, 34px); top: clamp(12px, 2.2vw, 28px); display: flex; flex-direction: column; gap: 10px; }
     #hud .droite { position: absolute; right: clamp(14px, 2.4vw, 34px); top: clamp(12px, 2.2vw, 28px); display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
-    #hud.paisible #vies { display: none; }
+    #hud.paisible #vies, #hud.paisible #blanc { display: none; }
+
+    /* le Blanc : la distance qui nous sépare de lui, à gauche, d'où il vient */
+    #blanc {
+      position: absolute; left: clamp(14px, 2.4vw, 34px); top: 50%; transform: translateY(-50%);
+      display: flex; flex-direction: column; align-items: flex-start; gap: .5em;
+      font: italic 400 clamp(1.1rem, 2vw, 1.5rem)/1 var(--serif); letter-spacing: .08em; font-variant-numeric: tabular-nums;
+      transition: color .3s;
+    }
+    #blanc i { position: relative; width: 6px; height: clamp(84px, 16vh, 150px); border-radius: 3px; background: rgba(246, 234, 210, .25); overflow: hidden; }
+    #blanc i::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: var(--p, 100%); background: linear-gradient(0deg, #fff, #fff0c8); transition: height .2s, background .3s; }
+    #blanc small { font: 400 .55em/1 var(--serif); letter-spacing: .2em; text-transform: uppercase; }
+    #blanc.proche { color: #ffb0a0; text-shadow: 0 0 16px rgba(255, 70, 50, .9); }
+    #blanc.proche i::after { background: #ff7a66; }
 
     /* vies : gouttes d'or */
     #vies { display: flex; gap: 11px; padding: 3px 0 0 3px; }
@@ -181,7 +200,7 @@
       to   { opacity: 1; transform: none; filter: blur(0); }
     }
     @media (prefers-reduced-motion: reduce) {
-      h1, .modes, .aide, .pop { animation: none; }
+      h1, .modes, .gestes, .pop { animation: none; }
     }
   </style>
   <script type="importmap">
@@ -201,6 +220,7 @@
       <div id="vies"></div>
       <div id="ailes"></div>
     </div>
+    <div id="blanc"><i></i><span id="blanc-m">0 m</span><small>le Blanc</small></div>
     <div class="droite">
       <div id="score">0</div>
       <div id="distance">0 m</div>
@@ -220,6 +240,7 @@
     <p class="record" id="fin-record"></p>
     <p class="bilan" id="fin-bilan"></p>
     <div class="choix">
+      <button id="continuer" type="button">Continuer</button>
       <button id="repeindre" type="button">Repeindre</button>
       <button id="menu" type="button">Menu</button>
     </div>
@@ -231,11 +252,20 @@
       <button class="mode" id="paisible" type="button" autofocus>Voyage paisible<small>sans danger</small></button>
       <button class="mode" id="survie" type="button">Survie<small>trois vies · le Blanc te suit</small></button>
     </div>
-    <p class="aide">
-      <b>Glisser, c’est peindre</b> : la toile achevée, son cadre s’ouvre sur la suivante<br>
-      <b>Maintenir</b> espace ou clic pour plonger · <b>relâcher</b> pour s’envoler<br>
-      <b>Appui bref</b> en vol : coup d’aile, nourri par les lumières
-    </p>
+    <ul class="gestes">
+      <li>
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M4 32C12 14 22 14 28 28S42 34 46 20"/><circle cx="16.75" cy="18" r="3" fill="currentColor"/></svg>
+        <b>Glisser</b><span>Ton esprit peint la toile en glissant sur ses collines. Achevée, elle s’ouvre sur la suivante.</span>
+      </li>
+      <li>
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 12Q24 12 42 38M42 38L33 36M42 38L40 29"/></svg>
+        <b>Maintenir</b><span>Espace ou clic : plonge dans les pentes pour prendre de l’élan. Relâche pour t’envoler.</span>
+      </li>
+      <li>
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 32C16 12 32 10 42 14C34 18 30 24 22 28M22 28C28 28 30 31 24 35M16 36C21 34 24 36 22 40"/></svg>
+        <b>Appui bref</b><span>En vol : un coup d’aile, précieux. Trente lumières en rendent un.</span>
+      </li>
+    </ul>
   </div>
 
   <div id="voile"></div>

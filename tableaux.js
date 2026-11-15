@@ -6,15 +6,6 @@
 
 export const TABLEAU_COUNT = 12;      // le voyage a une fin : onze hommages composés, puis un dripping
 
-// Règles de jeu (champ « regles ») : chaque peintre change la façon de jouer.
-//   pad       : fleurs-trampolines posées sur la vague
-//   bumper    : formes flottantes sur lesquelles on rebondit (up : toujours vers le haut)
-//   swirl     : tourbillons qui aspirent puis projettent
-//   shaft     : colonnes d'air ascendant
-//   boost     : flèches qui relancent dans leur direction
-//   blot      : taches d'encre à éviter
-//   catapulte : les crêtes projettent plus haut
-
 // Identifiants de style, partagés avec les shaders
 export const STYLE = {
   MONET: 0, VAN_GOGH: 1, HOKUSAI: 2, KANDINSKY: 3,
@@ -26,7 +17,6 @@ const POLLEN = { rate: 5, kind: 0, colors: null, vx: [-3, -1], vy: [-0.5, 0.7], 
 const COMPOSES = [
   {
     titre: 'Jardin d’eau', peintre: 'Claude Monet', technique: 'huile sur toile', style: STYLE.MONET,
-    regles: [{ t: 'pad', skin: 0 }],
     waves: [2.1, 2.3, 0.9, 0.22],
     palette: [[1.0, 0.86, 0.70], [0.72, 0.86, 0.84], [0.80, 0.70, 0.92], [1.0, 0.70, 0.78]],
     shock: [1.0, 0.50, 0.66],
@@ -34,11 +24,11 @@ const COMPOSES = [
     music: { // ré majeur, lumineux
       chords: [[50, 57, 61, 64, 66], [55, 59, 62, 66, 69], [47, 54, 57, 62, 66], [45, 52, 57, 61, 66]],
       scale: [74, 76, 78, 81, 83, 86, 88, 90, 93, 95], density: 0.16,
+      timbre: { pad: 'triangle', bpm: 72, arp: 'harpe', mel: 0, sub: 0.5, cut: 0.9, vent: 0.6, vol: 0.7, eclat: 0.8 },   // nappe, ouverture du filtre, vent, éclat des cloches
     },
   },
   {
     titre: 'Sous-bois d’or', peintre: 'Gustav Klimt', technique: 'huile et feuille d’or', style: STYLE.KLIMT,
-    regles: [{ t: 'bumper', skin: 1 }],
     waves: [2.3, 2.4, 1.1, 0.25],
     palette: [[0.86, 0.25, 0.10], [0.96, 0.52, 0.10], [1.0, 0.78, 0.18], [0.58, 0.20, 0.10]],
     shock: [1.0, 0.72, 0.18],
@@ -47,11 +37,11 @@ const COMPOSES = [
     music: { // sol majeur, boisé
       chords: [[43, 50, 59, 62, 64], [48, 55, 60, 64, 67], [45, 52, 57, 60, 64], [50, 57, 60, 66, 69]],
       scale: [67, 69, 71, 74, 76, 79, 81, 83, 86, 88], density: 0.22,
+      timbre: { pad: 'triangle', bpm: 70, arp: 'berceuse', mel: 2, sub: 0.9, cut: 0.8, vent: 0.8, vol: 1.0, eclat: 0.7 },   // nappe, ouverture du filtre, vent, éclat des cloches
     },
   },
   {
     titre: 'Nuit tourbillonnante', peintre: 'Vincent van Gogh', technique: 'huile en empâtements', style: STYLE.VAN_GOGH,
-    regles: [{ t: 'swirl' }],
     waves: [2.5, 2.6, 1.3, 0.28],
     palette: [[1.0, 0.80, 0.16], [0.20, 0.42, 0.80], [0.85, 0.90, 0.70], [0.10, 0.25, 0.55]],
     shock: [1.0, 0.82, 0.18],
@@ -59,11 +49,11 @@ const COMPOSES = [
     music: { // si mineur, nocturne
       chords: [[47, 54, 57, 61, 62], [43, 50, 54, 59, 62], [40, 47, 54, 55, 62], [42, 49, 52, 57, 61]],
       scale: [71, 74, 76, 78, 81, 83, 86, 88, 90, 93], density: 0.24,
+      timbre: { pad: 'triangle', bpm: 78, arp: 'cascade', mel: 1, sub: 1.0, cut: 1.0, vent: 1.3, vol: 1.3, eclat: 1.0 },   // nappe, ouverture du filtre, vent, éclat des cloches
     },
   },
   {
     titre: 'Dimanche en pointillés', peintre: 'Georges Seurat', technique: 'pointillisme', style: STYLE.SEURAT,
-    regles: [{ t: 'bumper', skin: 2, up: true }],
     waves: [2.4, 2.0, 1.0, 0.22],
     palette: [[0.98, 0.84, 0.36], [0.46, 0.68, 0.36], [0.42, 0.36, 0.70], [0.95, 0.52, 0.30]],
     shock: [0.98, 0.62, 0.22],
@@ -71,11 +61,12 @@ const COMPOSES = [
     music: { // la majeur, ensoleillé
       chords: [[45, 52, 57, 61, 66], [50, 57, 61, 66, 69], [42, 49, 57, 61, 64], [40, 47, 56, 61, 64]],
       scale: [69, 71, 73, 76, 78, 81, 83, 85, 88, 90], density: 0.3,
+      timbre: { pad: 'triangle', bpm: 80, arp: 'pulse', mel: 0, sub: 0.35, cut: 1.2, vent: 0.5, vol: 0.5, eclat: 1.4 },   // nappe, ouverture du filtre, vent, éclat des cloches
     },
   },
   {
     titre: 'La grande vague', peintre: 'Katsushika Hokusai', technique: 'estampe ukiyo-e', style: STYLE.HOKUSAI,
-    regles: [{ t: 'catapulte' }],
+    catapulte: true,                  // les crêtes projettent plus haut
     waves: [5.4, 2.7, 0.8, 0.18],
     palette: [[0.96, 0.93, 0.85], [0.20, 0.34, 0.60], [0.75, 0.82, 0.84], [0.10, 0.18, 0.40]],
     shock: [0.97, 0.95, 0.88],
@@ -83,11 +74,11 @@ const COMPOSES = [
     music: { // gamme japonaise (in) sur ré
       chords: [[50, 57, 58, 62, 67], [43, 50, 55, 58, 63], [46, 51, 58, 62, 67], [45, 50, 57, 58, 62]],
       scale: [74, 75, 79, 81, 82, 86, 87, 91, 93, 94], density: 0.2,
+      timbre: { pad: 'triangle', bpm: 68, arp: 'ostinato', mel: 3, sub: 1.1, cut: 0.8, vent: 1.6, vol: 1.6, eclat: 0.9 },   // nappe, ouverture du filtre, vent, éclat des cloches
     },
   },
   {
     titre: 'Ciel de feu', peintre: 'Edvard Munch', technique: 'tempera et pastel', style: STYLE.MUNCH,
-    regles: [{ t: 'blot' }],
     waves: [3.2, 3.0, 1.2, 0.2],
     palette: [[0.88, 0.24, 0.10], [0.97, 0.52, 0.12], [0.99, 0.78, 0.30], [0.10, 0.16, 0.34]],
     shock: [1.0, 0.40, 0.12],
@@ -95,11 +86,11 @@ const COMPOSES = [
     music: { // mi phrygien dominant, inquiet
       chords: [[40, 47, 52, 56, 59], [41, 48, 53, 57, 60], [45, 52, 57, 60, 64], [50, 57, 62, 65, 69]],
       scale: [64, 65, 68, 69, 71, 76, 77, 80, 81, 83], density: 0.2,
+      timbre: { pad: 'triangle', bpm: 74, arp: 'ostinato', mel: 1, sub: 1.0, cut: 0.7, vent: 1.1, vol: 1.2, eclat: 1.2 },   // nappe, ouverture du filtre, vent, éclat des cloches
     },
   },
   {
     titre: 'Composition sonore', peintre: 'Vassily Kandinsky', technique: 'abstraction géométrique', style: STYLE.KANDINSKY,
-    regles: [{ t: 'bumper', skin: 0 }],
     waves: [2.0, 3.3, 1.5, 0.20],
     palette: [[0.86, 0.18, 0.13], [0.98, 0.80, 0.12], [0.12, 0.24, 0.62], [0.07, 0.06, 0.08]],
     shock: [0.90, 0.20, 0.14],
@@ -107,11 +98,11 @@ const COMPOSES = [
     music: { // do lydien, éclatant
       chords: [[48, 55, 59, 64, 66], [48, 57, 62, 66, 69], [52, 59, 62, 66, 67], [47, 54, 57, 62, 64]],
       scale: [72, 74, 76, 78, 81, 84, 86, 88, 90, 93], density: 0.42,
+      timbre: { pad: 'triangle', bpm: 84, arp: 'pulse', mel: 2, sub: 0.4, cut: 1.3, vent: 0.7, vol: 0.6, eclat: 1.8 },   // nappe, ouverture du filtre, vent, éclat des cloches
     },
   },
   {
     titre: 'Lumière et tempête', peintre: 'J. M. W. Turner', technique: 'huile, glacis frottés', style: STYLE.TURNER,
-    regles: [{ t: 'shaft' }, { t: 'blot' }],
     waves: [3.8, 2.6, 1.3, 0.25],
     palette: [[1.0, 0.86, 0.52], [0.95, 0.60, 0.32], [0.97, 0.94, 0.86], [0.36, 0.40, 0.42]],
     shock: [1.0, 0.82, 0.42],
@@ -120,11 +111,11 @@ const COMPOSES = [
     music: { // fa lydien, flottant
       chords: [[41, 48, 52, 57, 59], [41, 50, 55, 59, 62], [40, 47, 50, 55, 62], [45, 52, 55, 59, 60]],
       scale: [72, 74, 76, 79, 81, 84, 86, 88, 91, 93], density: 0.18,
+      timbre: { pad: 'triangle', bpm: 70, arp: 'cascade', mel: 0, sub: 1.1, cut: 0.9, vent: 1.7, vol: 1.8, eclat: 0.7 },   // nappe, ouverture du filtre, vent, éclat des cloches
     },
   },
   {
     titre: 'Papiers découpés', peintre: 'Henri Matisse', technique: 'gouaches découpées', style: STYLE.MATISSE,
-    regles: [{ t: 'bumper', skin: 3, up: true }],
     waves: [2.2, 3.1, 1.5, 0.22],
     palette: [[0.96, 0.52, 0.10], [0.10, 0.56, 0.34], [0.88, 0.20, 0.46], [0.98, 0.82, 0.16]],
     shock: [0.98, 0.82, 0.16],
@@ -133,11 +124,11 @@ const COMPOSES = [
     music: { // fa majeur, dansant
       chords: [[41, 48, 57, 60, 67], [46, 53, 57, 62, 65], [43, 50, 58, 62, 69], [48, 55, 58, 64, 69]],
       scale: [65, 67, 69, 72, 74, 77, 79, 81, 84, 86], density: 0.36,
+      timbre: { pad: 'triangle', bpm: 82, arp: 'valse', mel: 1, sub: 0.4, cut: 1.1, vent: 0.6, vol: 0.6, eclat: 1.2 },   // nappe, ouverture du filtre, vent, éclat des cloches
     },
   },
   {
     titre: 'Cité de carreaux', peintre: 'Paul Klee', technique: 'mosaïque de couleurs', style: STYLE.KLEE,
-    regles: [{ t: 'boost' }],
     waves: [2.6, 3.0, 1.6, 0.25],
     palette: [[0.93, 0.50, 0.16], [0.80, 0.22, 0.16], [0.90, 0.72, 0.30], [0.20, 0.36, 0.66]],
     shock: [1.0, 0.50, 0.16],
@@ -145,11 +136,11 @@ const COMPOSES = [
     music: { // mi mineur, boîte à musique
       chords: [[40, 47, 54, 55, 59], [48, 55, 59, 64, 67], [50, 55, 59, 62, 66], [47, 54, 57, 62, 66]],
       scale: [76, 79, 81, 83, 86, 88, 91, 93, 95, 98], density: 0.34,
+      timbre: { pad: 'triangle', bpm: 76, arp: 'pulse', mel: 3, sub: 0.2, cut: 1.3, vent: 0.4, vol: 0.4, eclat: 1.6 },   // nappe, ouverture du filtre, vent, éclat des cloches
     },
   },
   {
     titre: 'Paravent d’or', peintre: 'Ogata Kōrin', technique: 'encre et or sur paravent', style: STYLE.KORIN,
-    regles: [{ t: 'pad', skin: 1 }, { t: 'swirl' }],
     waves: [4.4, 2.6, 1.2, 0.20],
     palette: [[0.96, 0.94, 0.90], [0.84, 0.16, 0.20], [1.0, 0.78, 0.32], [0.98, 0.72, 0.76]],
     shock: [0.96, 0.94, 0.90],
@@ -158,6 +149,7 @@ const COMPOSES = [
     music: { // la hirajoshi
       chords: [[45, 52, 57, 59, 64], [41, 48, 53, 57, 60], [40, 47, 52, 57, 60], [45, 52, 59, 60, 64]],
       scale: [69, 71, 72, 76, 77, 81, 83, 84, 88, 89], density: 0.22,
+      timbre: { pad: 'triangle', bpm: 66, arp: 'berceuse', mel: 1, sub: 0.6, cut: 0.7, vent: 0.5, vol: 0.5, eclat: 1.0 },   // nappe, ouverture du filtre, vent, éclat des cloches
     },
   },
 ];
@@ -192,13 +184,12 @@ function dripping(i) {
     waves: [2 + 2.6 * r(), 2 + 1.6 * r(), 0.8 + 0.9 * r(), 0.2],
     palette: [0.1, 0.35, 0.6, 0.85].map((t) => seedPal(t, seed)),
     shock: seedPal(0.5, seed),
-    // chaque dripping mêle les taches d'encre à une règle tirée au sort
-    regles: [{ t: 'blot' }, [{ t: 'swirl' }, { t: 'boost' }, { t: 'bumper', skin: 0 }, { t: 'shaft' }][(r() * 4) | 0]],
     ambient: POLLEN,
     music: {
       chords: base.chords.map((c) => c.map((n) => n + tr)),
       scale: base.scale.map((n) => n + tr),
       density: 0.34 + 0.2 * r(),
+      timbre: base.timbre,
     },
   };
 }

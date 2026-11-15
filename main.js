@@ -168,7 +168,7 @@ function updateShocks(dt) {
 
 let state = 'titre';            // 'titre' | 'jeu' | 'fin'
 const ui = {
-  accueil: $('accueil'), hud: $('hud'), vies: $('vies'), ailes: $('ailes'),
+  accueil: $('accueil'), hud: $('hud'), vies: $('vies'), ailes: $('ailes'), blanc: $('blanc'), blancM: $('blanc-m'),
   score: $('score'), distance: $('distance'), peinte: $('peinte'), peintePct: $('peinte-pct'),
   cartel: $('cartel'), fin: $('fin'), voile: $('voile'),
 };
@@ -176,7 +176,7 @@ const shown = {};               // dernier état écrit dans le DOM (évite les 
 
 function buildHud() {
   ui.vies.innerHTML = Array.from({ length: world.maxLives }, () => '<i class="vie"></i>').join('');
-  ui.ailes.innerHTML = '<i class="aile"></i>'.repeat(3);
+  ui.ailes.innerHTML = '<i class="aile"></i>'.repeat(world.maxWings);
   for (const k in shown) delete shown[k];
 }
 
@@ -190,10 +190,15 @@ function updateHud() {
   set('lives', world.lives, (n) => [...ui.vies.children].forEach((el, i) => el.classList.toggle('pleine', i < n)));
   set('wings', world.wings, (n) => [...ui.ailes.children].forEach((el, i) => el.classList.toggle('pleine', i < n)));
   set('wingPart', world.wingLights, (n) => {
-    [...ui.ailes.children].forEach((el, i) => el.style.setProperty('--p', i === world.wings ? Math.round(100 * n / 4) + '%' : '0%'));
+    [...ui.ailes.children].forEach((el, i) => el.style.setProperty('--p', i === world.wings ? Math.round(100 * n / world.wingCost) + '%' : '0%'));
   });
   set('score', Math.floor(world.score), (n) => { ui.score.firstChild.textContent = n.toLocaleString('fr-FR'); });
   set('distance', Math.floor(world.player.x), (n) => { ui.distance.textContent = `${n.toLocaleString('fr-FR')} m`; });
+  set('blanc', Math.max(0, Math.round(world.player.x - world.blancX)), (d) => {
+    ui.blancM.textContent = `${d} m`;
+    ui.blanc.style.setProperty('--p', Math.min(100, Math.round(100 * d / world.blancMax)) + '%');
+    ui.blanc.classList.toggle('proche', d < 60);
+  });
   set('peinte', Math.floor(100 * world.progress), (p) => {
     ui.peinte.style.setProperty('--p', p + '%');
     ui.peinte.classList.toggle('achevee', p >= 100);
@@ -273,6 +278,20 @@ function startGame(mode) {
   });
 }
 
+// Version de dev : reprendre après la mort, au même endroit, score et toile conservés
+function continuer() {
+  withVeil(() => {
+    world.revive();
+    state = 'jeu';
+    held.clear();
+    ui.fin.classList.remove('visible');
+    document.body.classList.add('en-jeu');
+    ui.hud.className = 'visible ' + world.mode;
+    buildHud();
+    showToile(world.tabIndex);
+  });
+}
+
 function toMenu() {
   withVeil(() => {
     world.autopilot = true;
@@ -294,6 +313,7 @@ function readRecord() {
 function gameOver(finale = false) {
   state = 'fin';
   held.clear();
+  $('continuer').hidden = finale;
   $('fin-titre').textContent = finale ? 'Le voyage s’achève' : 'La toile s’efface';
   const score = Math.floor(world.score);
   const best = readRecord();
@@ -352,6 +372,7 @@ function buildGalerie() {
 
 $('paisible').addEventListener('click', () => { if (state === 'titre') startGame('paisible'); });
 $('survie').addEventListener('click', () => { if (state === 'titre') startGame('survie'); });
+$('continuer').addEventListener('click', () => { if (state === 'fin') continuer(); });
 $('repeindre').addEventListener('click', () => { if (state === 'fin') startGame(world.mode); });
 $('menu').addEventListener('click', () => { if (state === 'fin') toMenu(); });
 
@@ -379,6 +400,29 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'KeyZ') { e.preventDefault(); world.flap(); }
 });
 window.addEventListener('keyup', (e) => { if (e.code === 'Space') release('key'); });
+
+// Mode dev (?dev) : flèches gauche / droite ou boutons pour passer d'un tableau à l'autre
+if (new URLSearchParams(location.search).has('dev')) {
+  const go = (d) => {
+    if (state !== 'jeu') return;
+    world.devToile(world.tabIndex + d);
+    updateCamera(0, true);
+  };
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'ArrowLeft') go(-1); else if (e.code === 'ArrowRight') go(1);
+  });
+  const bar = document.createElement('div');
+  bar.style.cssText = 'position:fixed;left:50%;bottom:10px;transform:translateX(-50%);z-index:50;display:flex;gap:8px;opacity:.6';
+  for (const [txt, d] of [['‹ tableau', -1], ['tableau ›', 1]]) {
+    const b = document.createElement('button');
+    b.textContent = txt;
+    b.style.cssText = 'font:12px sans-serif;padding:6px 10px;border-radius:6px;border:1px solid #fff8;background:#0006;color:#fff';
+    b.addEventListener('pointerdown', (e) => e.stopPropagation());
+    b.addEventListener('click', () => go(d));
+    bar.appendChild(b);
+  }
+  document.body.appendChild(bar);
+}
 canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
   if (e.button === 2) { if (state === 'jeu') world.flap(); } else press('p' + e.pointerId);
@@ -405,7 +449,7 @@ let hurtFx = 0;
 function handleEvents(events) {
   for (const e of events) {
     switch (e.type) {
-      case 'takeoff': audio.takeoff(e.power); break;
+      case 'takeoff': audio.takeoff(); break;
       case 'collect': audio.collect(e.kind); break;
       case 'land':
         if (e.perfect) {
@@ -450,19 +494,13 @@ function handleEvents(events) {
         else toMenu();                  // à l'accueil, la démonstration repart du premier tableau
         break;
       case 'life': audio.life(); pop(ui.vies); break;
-      case 'wing': audio.wing(); pop(ui.ailes); break;
+      case 'wing': pop(ui.ailes); break;
       case 'flap': audio.flap(); cam.punchV += 3; break;
       case 'gate':
         if (state === 'jeu') showToile(e.index);
         flash = 0.8; aberrPulse = 0.6;
         audio.gate();
         break;
-      case 'bump': audio.bump(e.note); cam.shake = 0.3; aberrPulse = Math.max(aberrPulse, 0.4); break;
-      case 'pad': audio.pad(); cam.punchV += 4; break;
-      case 'boost': audio.boost(); cam.punchV += 5; aberrPulse = Math.max(aberrPulse, 0.5); break;
-      case 'swirl':
-      case 'shaft': audio.whoosh(); break;
-      case 'blotPop': audio.blot(); cam.shake = 0.4; break;
     }
   }
 }
@@ -488,7 +526,7 @@ function frame(now) {
 
   audio.update(dtReal, {
     altitude: v.y, speed: v.speed, vy: v.vy, ground: v.ground, hold: world.hold,
-    music: tableau(world.tabIndex).music, progress: world.progress, elan: world.elan, fever: world.fever,
+    music: tableau(world.tabIndex).music, voyage: Math.min(1, world.tabIndex / (TOILES - 1)), progress: world.progress, fever: world.fever,
     danger: survie && world.playing && world.lives === 1,
     blanc: survie && world.playing ? clamp(1 - (world.player.x - world.blancX) / 60, 0, 1) : 0,
     alive: world.alive,

@@ -1,6 +1,6 @@
 // world.js — Le monde et ses règles : vagues de peinture, rubans suspendus, physique de
-// glisse, toile à peindre (masque de peinture, achèvement), objets propres à chaque peintre,
-// survie (vies, le Blanc), coup d'aile, élan, score. Tout est rendu
+// glisse, toile à peindre (masque de peinture, achèvement), survie (vies, le Blanc), coup
+// d'aile, élan, score. Tout est rendu
 // relativement à la caméra (origine flottante).
 
 import * as THREE from 'three';
@@ -27,8 +27,8 @@ const INK = [0.07, 0.04, 0.08];
 
 // Une toile est un panorama qui boucle : on la retraverse tant qu'elle n'est pas achevée.
 // Les ondes tiennent un nombre entier de fois dans la boucle (61 ; 36,1 ; 21,7 ; 12,8 m).
-const LOOP = 976;
-const WAVE_K = [16, 27, 45, 76].map((n) => TAU * n / LOOP);
+const LOOP = 1952;
+const WAVE_K = [32, 54, 90, 152].map((n) => TAU * n / LOOP);
 const WAVE_PH = [0.4, 1.7, 4.1, 2.6];
 const _amp = [0, 0, 0, 0];
 
@@ -117,9 +117,11 @@ const STRATO = 45;         // altitude des courants ascendants
 // des tableaux : le premier pardonne, les derniers exigent.
 const hurtImpact = (tab) => Math.max(52, 62 - tab);
 const START_LIVES = 3, MAX_LIVES = 4;
+const PERFECTS_PER_LIFE = 3;      // plongeons parfaits d'affilée pour regagner une vie
 const INVULN = 2.4;
-const MAX_WINGS = 3, WING_COST = 4;      // lumières par coup d'aile
-const BLANC_START = 70, BLANC_MAX = 95;  // retard initial et retard maximal du Blanc
+const MAX_WINGS = 2, WING_COST = 30;     // le coup d'aile est précieux : trente lumières pour en regagner un
+const BLANC_START = 120, BLANC_MAX = 240;   // retard initial et retard maximal du Blanc
+const BLANC_V0 = 40, BLANC_DV = 2.5, BLANC_VMAX = 70;   // sa vitesse : à la première toile, gain par toile, plafond
 const FINALE_SWEEP = 2.6;                // secondes que met le Blanc à recouvrir l'écran au terme du voyage
 
 const TERR_N = 360;        // colonnes de la bande de vague
@@ -130,17 +132,16 @@ const RIB_TOP = 0.2;       // marge d'anticrénelage au-dessus du ruban
 const TRAIL_MAX = 96;
 const MAX_PART = 1200;
 const MAX_ORBS = 300;
-const MAX_GADGETS = 64;
-const CHUNK = 122;         // une boucle = 8 tronçons
+const CHUNK = 122;         // une boucle = 16 tronçons
 const LOOP_CHUNKS = LOOP / CHUNK;
 
 // Masque de peinture de la toile en cours : la boucle en largeur, une bande d'altitude en hauteur
-const PW = 1024, PH = 128;
+const PW = 2048, PH = 128;
 const PY0 = -14, PY1 = 58;             // altitudes couvertes par le masque
 const BAND = 42;                       // hauteur à peindre au-dessus de la vague ; plus haut, le ciel ne compte pas
 const SEUIL = 0.8;                     // part de la toile à peindre pour qu'elle s'achève
-const BRUSH = 10;                      // rayon du pinceau de l'esprit
-const BLEED = 0.3;                     // vitesse (m/s) à laquelle la peinture fraîche diffuse dans la toile
+const BRUSH = 6;                       // rayon du pinceau de l'esprit
+const BLEED = 0.12;                    // vitesse (m/s) à laquelle la peinture fraîche diffuse dans la toile
 const PAINT_PTS = 0.04;                // score par élément de toile peint
 const AVANCE = 260;                    // distance entre l'achèvement et le cadre suivant
 
@@ -240,10 +241,9 @@ export class World {
     this.pDrag = new Float32Array(MAX_PART);
     this.pStretch = new Float32Array(MAX_PART);
 
-    // tronçons de monde générés : lucioles, rubans, objets
+    // tronçons de monde générés : lucioles, rubans
     this.chunks = new Map();
     this.ribbons = [];
-    this.gadgets = [];
 
     this._buildSky(scene);
     this._buildTerrain(scene);
@@ -276,6 +276,9 @@ export class World {
     this.alive = true;
     this.lives = START_LIVES;
     this.maxLives = MAX_LIVES;
+    this.maxWings = MAX_WINGS;
+    this.wingCost = WING_COST;
+    this.blancMax = BLANC_MAX;
     this.invuln = 0;
     this.blancX = -BLANC_START;
     this.blancOn = mode === 'survie';
@@ -313,9 +316,47 @@ export class World {
 
     this.chunks.clear();
     this.ribbons = [];
-    this.gadgets = [];
     this.spirit.visible = true;
     this._updateChunks();
+  }
+
+  // Version de dev : reprendre là où l'on est tombé, avec toutes ses vies
+  revive() {
+    this.alive = true;
+    this.lives = START_LIVES;
+    this.invuln = INVULN;
+    this.chain = 0;
+    this.elan = 0;
+    this.hold = false;
+    this.inputHold = false;
+    this.spirit.visible = true;
+    this.blancX = this.player.x - BLANC_START;
+    this.trailN = 0;
+  }
+
+  // Mode dev : saute directement à la toile i, avec des bornes fictives, l'esprit juste après le cadre
+  devToile(i) {
+    i = clamp(i, 0, TABLEAU_COUNT - 1);
+    bornes.length = 1;
+    for (let k = 1; k <= i; k++) bornes.push(k * LOOP);
+    const x = bornes[i] + (i ? 10 : 0), y = terrainH(x);
+    Object.assign(this.player, { x, y, px: x, py: y, vx: CRUISE, vy: 0, s: CRUISE, surf: GROUND, air: 0 });
+    Object.assign(this.view, { x, y, cx: x, cy: y, vx: CRUISE, vy: 0, speed: CRUISE, angle: 0, ground: true, alt: 0 });
+    this.hold = false;
+    this.inputHold = false;
+    this.tabIndex = i;
+    this.finished = false;
+    this.finale = 0;
+    this.invuln = 0;
+    this.blancX = x - BLANC_START;
+    this.catapulte = !!tableau(i).catapulte;
+    this._newToile(i);
+    this.trailN = 0;
+    this.pLife.fill(0);
+    this.chunks.clear();
+    this.ribbons = [];
+    this._updateChunks();
+    this.events.push({ type: 'gate', index: i });
   }
 
   get playing() { return !this.autopilot && this.alive; }
@@ -443,7 +484,7 @@ export class World {
   }
 
   _buildInstances(scene) {
-    const cap = MAX_PART + MAX_ORBS + MAX_GADGETS;
+    const cap = MAX_PART + MAX_ORBS;
     const geo = new THREE.InstancedBufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
       -0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0,
@@ -481,6 +522,8 @@ export class World {
       uDive: { value: 0 },
       uSquash: { value: 0 },
       uGhost: { value: 0 },
+      uCharges: { value: 0 },
+      uSlots: { value: MAX_WINGS },
     };
     this.spirit = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 4.8), new THREE.ShaderMaterial({
       uniforms: this.spiritUniforms,
@@ -532,29 +575,6 @@ export class World {
       if (py >= r.f(Math.max(px, r.x0)) - 0.02 && y <= r.f(x)) return r;
     }
     return y <= terrainH(x) ? GROUND : null;
-  }
-
-  _padAt(x) {
-    for (const g of this.gadgets) {
-      if (g.type === 'pad' && g.cd <= 0 && Math.abs(x - g.x) < 1.9) return g;
-    }
-    return null;
-  }
-
-  // Fleur-trampoline : renvoie l'esprit vers le ciel, amortit n'importe quelle chute
-  _bounce(pad) {
-    const p = this.player;
-    const sp = Math.max(Math.hypot(p.vx, p.vy), 20);
-    p.surf = null;
-    p.air = 0;
-    p.y = terrainH(p.x) + 0.05;
-    p.vy = 21 + 0.22 * sp;
-    p.vx = Math.max(p.vx, 16);
-    pad.cd = 0.6;
-    pad.flash = 1;
-    this._gain(20);
-    this._splash(p.x, p.y, 15);
-    this.events.push({ type: 'pad', x: p.x, y: p.y });
   }
 
   _gain(pts) { if (this.playing) this.score += pts; }
@@ -655,7 +675,7 @@ export class World {
     const secs = this.toileT, passages = Math.floor((p.x - bornes[i]) / LOOP) + 1;
     if (this.playing) {
       this.stats.toiles++;
-      this._gain(300 + 1200 * clamp(1 - (secs - 25) / 75, 0, 1));          // peindre vite rapporte davantage
+      this._gain(300 + 1200 * clamp(1 - (secs - 90) / 150, 0, 1));         // peindre vite rapporte davantage
       if (this.mode === 'survie' && this.lives < this.maxLives) {
         this.lives++;                                                        // chaque toile achevée rend une vie
         this.events.push({ type: 'life', lives: this.lives });
@@ -704,103 +724,6 @@ export class World {
     }
   }
 
-  // Objets propres aux peintres : rebonds, tourbillons, colonnes d'air, flèches, taches
-  _gadgets(dt) {
-    const p = this.player;
-    const cx = p.x, cy = p.y + 0.6;
-    for (const g of this.gadgets) {
-      if (g.dead || g.type === 'pad') continue;
-      const dx = cx - g.x;
-      if (dx < -g.reach || dx > g.reach) continue;
-      const dy = cy - g.y;
-      const d2 = dx * dx + dy * dy;
-
-      if (g.type === 'bumper') {
-        const R = g.r + 0.55;
-        if (p.surf || g.cd > 0 || d2 >= R * R) continue;
-        const d = Math.sqrt(d2) || 1;
-        let nx = dx / d, ny = dy / d;
-        if (g.up) {                        // ombrelles et feuilles : toujours vers le haut
-          nx *= 0.35; ny = Math.abs(ny) * 0.6 + 0.8;
-          const l = Math.hypot(nx, ny); nx /= l; ny /= l;
-        }
-        const vn = p.vx * nx + p.vy * ny;
-        if (vn < 0) { p.vx -= 2 * vn * nx; p.vy -= 2 * vn * ny; }
-        const sp = Math.max(Math.hypot(p.vx, p.vy) * 1.04, 30);
-        let ux = p.vx, uy = p.vy;
-        const l = Math.hypot(ux, uy) || 1; ux /= l; uy /= l;
-        if (ux < 0.45) { ux = 0.45; uy = (uy < 0 ? -1 : 1) * 0.893; }   // on avance toujours
-        if (g.up && uy < 0.5) { uy = 0.5; ux = 0.866; }
-        p.vx = ux * sp; p.vy = uy * sp;
-        p.x = g.x + nx * R; p.y = g.y + ny * R - 0.6;
-        g.cd = 0.3; g.flash = 1;
-        this._gain(25);
-        this._addElan(0.1);
-        this._splash(g.x, g.y, 15);
-        this.events.push({ type: 'bump', x: g.x, y: g.y, note: g.note });
-
-      } else if (g.type === 'boost') {
-        const R = g.r + 0.7;
-        if (g.cd > 0 || d2 >= R * R) continue;
-        if (p.surf) {
-          p.s = Math.max(p.s + 10, 40);
-        } else {
-          const sp = Math.max(Math.hypot(p.vx, p.vy) + 12, 44);
-          p.vx = Math.cos(g.ang) * sp; p.vy = Math.sin(g.ang) * sp;
-        }
-        g.cd = 0.5; g.flash = 1;
-        this._gain(20);
-        this._addElan(0.12);
-        this._splash(g.x, g.y, 15);
-        this.events.push({ type: 'boost', x: g.x, y: g.y });
-
-      } else if (g.type === 'blot') {
-        const R = g.r * 0.8 + 0.5;
-        if (d2 >= R * R) continue;
-        g.dead = true;
-        for (let i = 0; i < 26; i++) {
-          const a = Math.random() * TAU, sp = 3 + Math.random() * 12;
-          this._spawn(g.x, g.y, Math.cos(a) * sp + p.vx * 0.3, Math.sin(a) * sp, 0.5 + Math.random() * 0.7,
-            0.2 + Math.random() * 0.45, INK, 0.95, 0, 24, 0.8);
-        }
-        if (this.vulnerable) {
-          this._hurt('tache');
-        } else if (this.invuln <= 0) {
-          // sans enjeu de vie, l'encre englue : on perd son élan
-          if (p.surf) p.s *= 0.6; else { p.vx *= 0.6; p.vy *= 0.6; }
-          this.events.push({ type: 'blotPop', x: g.x, y: g.y });
-        }
-
-      } else if (g.type === 'swirl') {
-        if (p.surf || d2 >= g.r * g.r) continue;
-        const d = Math.sqrt(d2) || 1;
-        const fall = 1 - d / g.r;
-        const k = 0.5 - 0.5 * dy / d;                 // la volute aspire par le bas, relâche vers le haut
-        p.vx += (-dy / d) * 62 * k * fall * dt;
-        p.vy += ((dx / d) * 62 * k + 26) * fall * dt;
-        p.vx = Math.max(p.vx, 9);
-        const sp = Math.hypot(p.vx, p.vy);
-        if (sp > 66) { p.vx *= 66 / sp; p.vy *= 66 / sp; }
-        if (this.time - g.seen > 0.4) {
-          this._gain(15);
-          this._splash(g.x, g.y, 15);
-          this.events.push({ type: 'swirl', x: g.x, y: g.y });
-        }
-        g.seen = this.time;
-
-      } else if (g.type === 'shaft') {
-        if (p.surf || Math.abs(dx) > g.w || cy > g.top) continue;
-        if (!this.hold) p.vy = Math.min(p.vy + 72 * dt, 30);
-        if (this.time - g.seen > 0.4) {
-          this._gain(15);
-          this._splash(g.x, cy, 15);
-          this.events.push({ type: 'shaft', x: g.x, y: cy });
-        }
-        g.seen = this.time;
-      }
-    }
-  }
-
   _step(dt) {
     const p = this.player;
     const hold = this.hold;
@@ -808,10 +731,6 @@ export class World {
 
     if (p.surf) {
       const s = p.surf;
-      if (s.isGround) {
-        const pad = this._padAt(p.x);
-        if (pad) { this._bounce(pad); return; }
-      }
       const sl = surfSlope(s, p.x);
       const inv = 1 / Math.hypot(1, sl);
       const tx = inv, ty = sl * inv;
@@ -839,7 +758,6 @@ export class World {
         p.x += vx * dt;
         p.y = s.f(p.x);
       }
-      this._gadgets(dt);
     } else {
       let g = G;
       if (hold) g *= DIVE_AIR;
@@ -849,13 +767,8 @@ export class World {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.air += dt;
-      this._gadgets(dt);
-      if (!this.alive) return;
       const s = this._probe(p.px, p.py, p.x, p.y);
       if (!s) return;
-
-      const pad = s.isGround ? this._padAt(p.x) : null;
-      if (pad) { this._bounce(pad); return; }
 
       const sl = surfSlope(s, p.x);
       const inv = 1 / Math.hypot(1, sl);
@@ -875,6 +788,10 @@ export class World {
         this._gain(100 * Math.min(this.chain, 5));
         this._addElan(0.4);
         this._splash(p.x, p.y + 2, 11 + Math.min(this.chain, 5));
+        if (this.mode === 'survie' && this.chain % PERFECTS_PER_LIFE === 0 && this.lives < this.maxLives) {
+          this.lives++;                 // une série de plongeons parfaits rend une vie
+          this.events.push({ type: 'life', lives: this.lives });
+        }
       } else if (p.air > 0.6 && align < 0.75) {
         this.chain = 0;                 // la série s'arrête, et l'élan retombe d'un palier
         this.elan = Math.max(0, this.elan - 0.34);
@@ -954,13 +871,12 @@ export class World {
           0.6 + Math.random() * 0.9, gold ? 0.3 : 0.16 + Math.random() * 0.34,
           gold ? GOLD : this._pigment(), gold ? 1.4 : 0.95, gold ? 1 : 0, gold ? 10 : 34, 0.6, gold ? 0.04 : 0);
       }
-    } else if (e.type === 'collect' || e.type === 'flap' || e.type === 'bump' || e.type === 'boost' || e.type === 'pad') {
-      const golden = e.type === 'collect' || e.type === 'flap';
+    } else if (e.type === 'collect' || e.type === 'flap') {
       const n = e.type === 'collect' ? 9 : 18;
       for (let i = 0; i < n; i++) {
         const a = Math.random() * TAU, sp = 3 + Math.random() * (e.type === 'collect' ? 8 : 13);
         this._spawn(e.x, e.y, Math.cos(a) * sp + this.player.vx * 0.5, Math.sin(a) * sp + this.player.vy * 0.3,
-          0.35 + Math.random() * 0.45, 0.2 + Math.random() * 0.16, golden ? GOLD : this._pigment(), 1.4, 1, 0, 2.5, 0.05);
+          0.35 + Math.random() * 0.45, 0.2 + Math.random() * 0.16, GOLD, 1.4, 1, 0, 2.5, 0.05);
       }
     }
   }
@@ -1017,17 +933,11 @@ export class World {
   /* ---------------- génération : rubans, lucioles, objets ---------------- */
 
   _genChunk(c) {
-    const orbs = [], ribbons = [], gadgets = [];
+    const orbs = [], ribbons = [];
     const x0 = c * CHUNK;
-    const toile = toileAt(x0);
     // même contenu à chaque passage : le tronçon est tiré de la toile et de sa place dans la boucle
-    const rng = mulberry32((toile * 131 + c % LOOP_CHUNKS) * 7919 + 13);
-    const tab = tableau(toile);
-    const has = (t) => tab.regles.find((r) => r.t === t);
+    const rng = mulberry32((toileAt(x0) * 131 + c % LOOP_CHUNKS) * 7919 + 13);
     const orb = (x, y, kind) => orbs.push({ x, y, ox: x, oy: y, kind, seed: rng(), got: false, pull: 0 });
-    const gadget = (type, x, y, extra) => gadgets.push({
-      type, x, y, r: 2.4, reach: 4, seed: rng(), cd: 0, flash: 0, dead: false, seen: -9, skin: 0, ...extra,
-    });
     const top = (x) => ampAt(x) * 0.75;
 
     // rubans suspendus, par étages de plus en plus hauts
@@ -1046,7 +956,6 @@ export class World {
       }
     }
 
-    const padRule = has('pad');
     let s0 = terrainSlope(x0);
     for (let x = x0; x < x0 + CHUNK; x += 1) {
       const s1 = terrainSlope(x + 1);
@@ -1063,11 +972,7 @@ export class World {
         }
       } else if (x > 70 && s0 < 0 && s1 >= 0) {
         const xt = x + s0 / (s0 - s1);
-        if (padRule && rng() < 0.7) {
-          // fleur-trampoline au creux de la vague, couronnée de lumières
-          gadget('pad', xt, terrainH(xt), { skin: padRule.skin, reach: 3 });
-          for (let i = 0; i < 3; i++) orb(xt + 4 + i * 4.8, terrainH(xt) + 9 + i * 5.1 - i * i * 1.125, 0);
-        } else if (rng() < 0.4) {
+        if (rng() < 0.4) {
           // creux : perles posées sur l'eau
           for (let i = 0; i < 3; i++) {
             const ox = xt + (i - 1) * 3.3;
@@ -1078,43 +983,7 @@ export class World {
       s0 = s1;
     }
 
-    // objets flottants selon les règles du peintre
-    if (c > 0) {
-      for (const rule of tab.regles) {
-        if (rule.t === 'bumper') {
-          const n = 2 + ((rng() * 2) | 0);
-          for (let i = 0; i < n; i++) {
-            const x = x0 + (i + 0.2 + rng() * 0.6) * CHUNK / n;
-            const r = 2.1 + rng() * 1.1;
-            gadget('bumper', x, top(x) + 7 + rng() * 26, { r, reach: r + 1.5, skin: rule.skin, up: !!rule.up, note: (rng() * 8) | 0 });
-          }
-        } else if (rule.t === 'swirl') {
-          if (rng() < 0.85) {
-            const x = x0 + rng() * CHUNK, r = 8 + rng() * 3.5;
-            gadget('swirl', x, top(x) + 15 + rng() * 26, { r, reach: r });
-          }
-        } else if (rule.t === 'shaft') {
-          if (rng() < 0.8) {
-            const x = x0 + rng() * CHUNK;
-            gadget('shaft', x, 34, { w: 3.6, top: 74, reach: 3.6 });
-          }
-        } else if (rule.t === 'boost') {
-          const n = 1 + ((rng() * 2) | 0);
-          for (let i = 0; i < n; i++) {
-            const x = x0 + (i + 0.2 + rng() * 0.6) * CHUNK / n;
-            gadget('boost', x, top(x) + 4 + rng() * 24, { r: 2.3, reach: 3.2, ang: -0.05 + rng() * 0.6 });
-          }
-        } else if (rule.t === 'blot') {
-          const n = 1 + ((rng() * 2.4) | 0);
-          for (let i = 0; i < n; i++) {
-            const x = x0 + (i + 0.2 + rng() * 0.6) * CHUNK / n;
-            const r = 1.7 + rng() * 0.9;
-            gadget('blot', x, top(x) + 5 + rng() * 24, { r, reach: r + 1 });
-          }
-        }
-      }
-    }
-    return { orbs, ribbons, gadgets };
+    return { orbs, ribbons };
   }
 
   _updateChunks() {
@@ -1129,10 +998,8 @@ export class World {
     }
     if (changed) {
       this.ribbons = [];
-      this.gadgets = [];
       for (const ch of this.chunks.values()) {
         this.ribbons.push(...ch.ribbons);
-        this.gadgets.push(...ch.gadgets);
       }
       // ne jamais perdre le ruban sur lequel on glisse
       const s = this.player.surf;
@@ -1187,7 +1054,7 @@ export class World {
   update(dt, cam) {
     this.time += dt;
     const p = this.player, v = this.view;
-    this.catapulte = tableau(this.tabIndex).regles.some((r) => r.t === 'catapulte');
+    this.catapulte = !!tableau(this.tabIndex).catapulte;
 
     if (this.alive && this.finale < 1) {
       this.hold = this.autopilot ? this._autoDecide() : this.inputHold;
@@ -1230,11 +1097,6 @@ export class World {
     }
     this._emit(dt, cam);
     this._updateParticles(dt);
-    for (const g of this.gadgets) {
-      if (g.cd > 0) g.cd -= dt;
-      g.flash *= Math.exp(-dt * 6);
-    }
-
     this.flapT *= Math.exp(-dt * 5);
     this.wing += ((p.surf ? 0 : this.hold ? 0.22 : 1) - this.wing) * damp(9, dt);
     this.dive += ((this.hold ? 1 : 0) - this.dive) * damp(12, dt);
@@ -1289,7 +1151,7 @@ export class World {
       this._newToile(ti);
       if (this.playing) {
         this._gain(250);
-        this.blancX = Math.min(this.blancX, p.x - 80);     // chaque toile conquise offre un répit
+        this.blancX = Math.min(this.blancX, p.x - 160);    // chaque toile conquise offre un répit
       }
       this.events.push({ type: 'gate', index: ti });
     }
@@ -1301,12 +1163,12 @@ export class World {
 
     // le Blanc : la toile vierge remonte derrière l'esprit et ronge la peinture
     if (this.mode === 'survie' && this.playing) {
-      const speed = Math.min(31, 17 + 1.1 * this.tabIndex);
+      const speed = Math.min(BLANC_VMAX, BLANC_V0 + BLANC_DV * this.tabIndex);     // il exige de plus en plus de vitesse
       this.blancX = Math.max(this.blancX + speed * dt, p.x - BLANC_MAX);
       if (this.blancX >= p.x - 1) {
         if (this.invuln <= 0) {
           this._hurt('blanc');
-          this.blancX = p.x - 55;
+          this.blancX = p.x - 110;
           if (p.surf) p.s = Math.max(p.s, 30); else p.vx = Math.max(p.vx, 30);
         } else {
           this.blancX = p.x - 14;
@@ -1420,6 +1282,7 @@ export class World {
     su.uDive.value = this.dive;
     su.uSquash.value = this.squash;
     su.uGhost.value = this.invuln > 0 && this.alive ? 1 : 0;
+    su.uCharges.value = this.wings + (this.wings < MAX_WINGS ? this.wingLights / WING_COST : 0);
   }
 
   _syncTrail(cam) {
@@ -1470,35 +1333,6 @@ export class World {
       iKind[n * 2] = kind; iKind[n * 2 + 1] = misc;
       n++;
     };
-
-    // objets des peintres (dessinés en premier : derrière les lumières et les particules)
-    let ng = 0;
-    for (const g of this.gadgets) {
-      if (g.dead || ng >= MAX_GADGETS) continue;
-      const rx = g.x - cam.x, ry = g.y - cam.y;
-      if (Math.abs(rx) > mx || (g.type !== 'shaft' && Math.abs(ry) > my)) continue;
-      const pal = tableau(toileAt(g.x)).palette;
-      const c = pal[(g.seed * pal.length) | 0];
-      const misc = g.skin + g.seed * 0.98;
-      const a = 1 + g.flash;
-      if (g.type === 'pad') {
-        put(rx, ry + 0.3, Math.atan(terrainSlope(g.x)), 4.2, 2.0, c[0], c[1], c[2], a, 3, misc);
-      } else if (g.type === 'swirl') {
-        put(rx, ry, 0, g.r * 2, g.r * 2, c[0], c[1], c[2], a, 4, misc);
-      } else if (g.type === 'bumper') {
-        const s = g.r * 2.2 * (1 + 0.18 * g.flash);
-        put(rx, ry + Math.sin(t * 1.3 + g.seed * TAU) * 0.3, 0, s, s, c[0], c[1], c[2], a, 5, misc);
-      } else if (g.type === 'shaft') {
-        put(rx, 34 - cam.y, 0, g.w * 2.6, 84, c[0], c[1], c[2], a, 6, misc);
-      } else if (g.type === 'boost') {
-        const s = g.r * 2.4 * (1 + 0.25 * g.flash);
-        put(rx, ry, g.ang, s, s, c[0], c[1], c[2], a, 7, misc);
-      } else if (g.type === 'blot') {
-        const s = g.r * 3.0;
-        put(rx, ry + Math.sin(t * 0.9 + g.seed * TAU) * 0.5, 0, s, s, 0, 0, 0, 1, 8, misc);
-      }
-      ng++;
-    }
 
     let no = 0;
     for (const ch of this.chunks.values()) {

@@ -1,0 +1,132 @@
+# L'Atelier Onirique dans le cluster k3s de minipc : https://songe.fabienjegu.fr/
+# Vit dans l'espace de noms « site » (celui de focus et du lobby) pour réutiliser ses middlewares Traefik
+# (en-têtes de sécurité, redirection HTTP vers HTTPS). Le certificat du sous-domaine (songe-tls) est demandé
+# à Let's Encrypt par cert-manager ; il faut que songe.fabienjegu.fr existe dans le DNS.
+# deploy/deploy.sh remplace IMAGE_TAG par la version qu'il vient de construire.
+apiVersion: v1
+kind: Service
+metadata:
+  name: songe
+  namespace: site
+spec:
+  selector:
+    app: songe
+  ports:
+    - port: 80
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: songe
+  namespace: site
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: songe
+  template:
+    metadata:
+      labels:
+        app: songe
+    spec:
+      containers:
+        - name: nginx
+          image: localhost:5000/songe:IMAGE_TAG
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          # À l'arrêt, continuer à répondre quelques secondes : Traefik met un instant à apprendre que
+          # ce conteneur s'en va, et sans cette attente les requêtes en route recevraient une erreur 502.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+---
+# L'espace de noms interdit tout trafic par défaut (« tout-interdire ») : seul Traefik, dans kube-system,
+# peut joindre le jeu, sur son port 8080.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: songe
+  namespace: site
+spec:
+  podSelector:
+    matchLabels:
+      app: songe
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: traefik
+      ports:
+        - port: 8080
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: songe
+  namespace: site
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: site-security-headers@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [songe.fabienjegu.fr]
+      secretName: songe-tls
+  rules:
+    - host: songe.fabienjegu.fr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: songe
+                port:
+                  number: 80
+---
+# HTTP : renvoyé vers le HTTPS.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: songe-http
+  namespace: site
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+    traefik.ingress.kubernetes.io/router.middlewares: site-redirect-https@kubernetescrd
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: songe.fabienjegu.fr
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: songe
+                port:
+                  number: 80
