@@ -2,7 +2,7 @@
 // Convention : les couleurs sont écrites directement en espace d'affichage
 // (aucune conversion de gamma dans la chaîne), les valeurs > 1 nourrissent le bloom.
 
-import { DECOR_COMMON, DECOR_SKY, DECOR_LAYERS, DECOR_TERRAIN, DECOR_RIBBON } from './decors.js';
+import { DECOR_COMMON, DECOR_SKY } from './decors.js';
 
 /* -------------------------------------------------------------------------- */
 /*  Blocs communs                                                              */
@@ -147,10 +147,10 @@ float seamMask(float lx, float wy){
 `;
 
 /* -------------------------------------------------------------------------- */
-/*  CIEL + PLANS LOINTAINS                                                     */
+/*  LE ROULEAU : papier, peinture qui naît dans le sillage, bords, table       */
 /* -------------------------------------------------------------------------- */
 
-export const SKY_VERT = /* glsl */ `
+export const PAPER_VERT = /* glsl */ `
 uniform float uCover;
 varying vec2 vLocal;
 void main(){
@@ -159,7 +159,7 @@ void main(){
 }
 `;
 
-export const SKY_FRAG = UNIFORMS + NOISE + MORPH + DECOR_COMMON + /* glsl */ `
+export const PAPER_FRAG = UNIFORMS + NOISE + MORPH + DECOR_COMMON + /* glsl */ `
 varying vec2 vLocal;
 
 /* ------------------------------ MONET ------------------------------------ */
@@ -434,7 +434,7 @@ vec3 skyKandinsky(vec2 q, vec2 off){
   return col;
 }
 
-` + DECOR_SKY + DECOR_LAYERS + /* glsl */ `
+` + DECOR_SKY + /* glsl */ `
 vec3 skyStyle(int s, vec2 q, vec2 off){
   if(s >= 4) return decorSky(s, q, off);
   if(s == 0) return skyMonet(q, off);
@@ -443,511 +443,160 @@ vec3 skyStyle(int s, vec2 q, vec2 off){
   return skyKandinsky(q, off);
 }
 
-/* -------------------------- PLANS LOINTAINS ------------------------------ */
+uniform float uFront;      // x local du front de couleur (l'esprit)
+uniform float uBlancX;     // x local du Blanc
+uniform float uBlancOn;
+uniform float uReveal;     // 1 : tout le rouleau est peint (contemplation finale)
+uniform float uScale;      // échelle de la peinture sur le papier
+uniform vec2  uBand;       // bords bas et haut du rouleau, en y local
+uniform vec2  uSunA;       // ancrage des astres du tableau A / B sur le rouleau
+uniform vec2  uSunB;
 
-// Silhouette d'un plan : (hauteur, crête 0..1 ou étiquette d'objet > 1.5, latéral)
-vec3 layerShape(int s, float x, float seed, int i){
-  float base = 0.55*sin(x*0.071 + seed) + 0.30*sin(x*0.163 + seed*2.3) + 0.15*sin(x*0.37 + seed*4.1);
-  if(s >= 4) return decorShape(s, x, seed, i, base);
-  float h;
-  if(s == 0){
-    // masses de feuillage arrondies
-    h = base*0.8 + 0.22*abs(sin(x*0.29 + seed)) + 0.08*sin(x*1.1 + seed);
-  } else if(s == 1){
-    // collines + cyprès en flammes au premier plan lointain
-    h = base*0.9 + 0.1*sin(x*0.6 + seed*3.0);
-    if(i == 2){
-      float gx = x/17.0 + seed;
-      float cid = floor(gx);
-      float f = (fract(gx) - 0.5)*17.0 + (hash11(cid*1.3) - 0.5)*6.0;
-      float r = hash11(cid + 4.7);
-      float wd = 0.8 + 0.6*r;
-      h += step(0.5, hash11(cid*2.9 + 1.0))*(1.5 + 1.1*r)*pow(max(0.0, 1.0 - abs(f)/wd), 0.7);
-    }
-  } else if(s == 2){
-    // vagues à crêtes aiguës
-    float c1 = 1.0 - abs(sin(x*0.052 + seed));
-    float c2 = 1.0 - abs(sin(x*0.121 + seed*1.7));
-    h = 1.5*pow(c1,1.8) + 0.6*pow(c2,1.5) - 0.95 + 0.2*base;
-  } else {
-    // montagnes géométriques : triangles et demi-cercles
-    float tri = abs(fract(x*0.031 + seed*0.37) - 0.5)*4.0 - 1.0;
-    float semi = sqrt(max(0.0, 1.0 - pow(fract(x*0.045 + seed)*2.0 - 1.0, 2.0)))*2.0 - 1.0;
-    h = mix(tri, semi, step(0.5, fract(seed*0.618)))*0.9 + 0.1*base;
-  }
-  return vec3(h, clamp(h*0.5 + 0.5, 0.0, 1.0), 0.0);
-}
+const vec3 PAPER = vec3(0.957,0.938,0.895);
 
-// Géométrie d'un plan : (couverture, profondeur sous la crête, crête / étiquette, latéral)
-vec4 layerGeo(int i, out vec2 lq){
-  float d    = (i == 0) ? 0.72 : (i == 1) ? 0.52 : 0.32;   // éloignement
-  float base = (i == 0) ? 2.90 : (i == 1) ? 2.85 : 2.60;
-  float amp  = (i == 0) ? 1.50 : (i == 1) ? 2.10 : 2.70;
-  float soft = (i == 0) ? 0.30 : (i == 1) ? 0.15 : 0.06;   // flou de profondeur de champ
-  float fsc  = (i == 0) ? 1.70 : (i == 1) ? 1.30 : 1.00;
-  float seed = float(i)*2.37 + 0.6;
-  lq = vLocal*pow(uBaseH/uHalfH, d) + uCamTex*(1.0 - d);
-  float x = lq.x*fsc;
-  vec3 sh = layerShape(uStyleA, x, seed, i);
-  float sf = softOf(uStyleA);
-  if(uSeamOn > 0.5){
-    // les silhouettes se rejoignent en douceur de part et d'autre de la frontière
-    float mw = smoothstep(-1.6, 1.6, vLocal.x - uSeam);
-    sh = mix(sh, layerShape(uStyleB, x, seed, i), mw);
-    sf = mix(sf, softOf(uStyleB), mw);
-  }
-  soft *= sf;
-  float dep = base + amp*sh.x - lq.y;
-  return vec4(smoothstep(-soft, soft, dep), dep, sh.y, sh.z);
-}
-
-vec3 monetLeaf(int i, vec2 c, float rnd, float py){
-  vec3 base = (i == 0) ? vec3(0.72,0.74,0.88) : (i == 1) ? vec3(0.52,0.70,0.72) : vec3(0.33,0.56,0.50);
-  vec3 lite = (i == 0) ? vec3(0.96,0.84,0.80) : (i == 1) ? vec3(0.86,0.88,0.66) : vec3(0.70,0.80,0.44);
-  float n = snoise(c*vec2(0.22,0.30) + float(i)*7.0);
-  vec3 col = mix(base, lite, smoothstep(-0.1,0.7, n + (rnd - 0.5)*0.9)*smoothstep(4.5,0.0,py)*0.75);
-  col = mix(col, vec3(0.40,0.36,0.66), smoothstep(0.5,7.0,py)*(0.30 + 0.35*rnd));
-  return col*mix(vec3(1.06,0.99,0.92), vec3(0.93,0.99,1.08), fract(rnd*5.3));
-}
-
-vec3 layerMonet(int i, vec2 p){
-  vec2 o = p + float(i)*31.0;
-  Dab d1 = dab(o, vec2(0.78,1.40), 0.9);
-  Dab d2 = dab(o + vec2(0.41,0.73), vec2(0.60,1.05), 0.9);
-  return mix(monetLeaf(i, d1.c, d1.rnd, p.y), monetLeaf(i, d2.c, d2.rnd, p.y), d2.blob*0.95);
-}
-
-vec3 layerVanGogh(int i, vec2 p){
-  vec3 base = (i == 0) ? vec3(0.10,0.20,0.42) : (i == 1) ? vec3(0.06,0.14,0.30) : vec3(0.035,0.085,0.13);
-  float s = p.y*2.4 + 0.5*snoise(vec2(p.x*0.2, p.y*0.3) + float(i)*9.0);
-  float band = floor(s), fs = fract(s);
-  float n = snoise(vec2(p.x*0.5 + band*7.1, band*1.9));
-  vec3 col = base*(0.75 + 0.5*hash11(band + float(i)*3.0)) + vec3(0.02,0.06,0.05)*n;
-  col = mix(col, (i == 2) ? vec3(0.10,0.22,0.16) : vec3(0.16,0.30,0.50), smoothstep(0.1,0.7,n)*0.5);
-  col *= mix(0.6, 1.0, pow(sin(PI*fs), 0.6));
-  if(i == 1){
-    // fenêtres du village endormi
-    vec2 g = p*0.9;
-    vec2 id = floor(g);
-    vec2 f = fract(g) - 0.5;
-    float on = step(0.88, hash21(id + 2.0))*step(0.6,p.y)*step(p.y,4.5);
-    col = mix(col, vec3(1.7,1.15,0.35), on*smoothstep(0.17,0.08,max(abs(f.x),abs(f.y))));
-  }
-  return col;
-}
-
-vec3 layerHokusai(int i, vec2 p, float crest){
-  vec3 base = (i == 0) ? vec3(0.66,0.70,0.68) : (i == 1) ? vec3(0.34,0.45,0.58) : vec3(0.13,0.23,0.43);
-  float st = sin(p.y*3.2 + 1.5*snoise(vec2(p.x*0.15, p.y*0.2) + float(i)*5.0));
-  vec3 col = mix(base, base*1.25 + 0.06, smoothstep(0.2,0.5,st)*0.6);
-  float fo = 0.35 + 0.9*crest + 0.45*snoise(vec2(p.x*1.1 + float(i)*20.0, p.y*0.6)) + 0.25*snoise(vec2(p.x*3.1, 2.0));
-  col = mix(col, vec3(0.95,0.92,0.83), smoothstep(fo + 0.04, fo - 0.04, p.y));
-  col = mix(col, vec3(0.08,0.12,0.26), smoothstep(0.07,0.0,abs(p.y - fo))*0.7);
-  return col*(0.97 + 0.04*vnoise(p*18.0));
-}
-
-vec3 layerKandinsky(int i, vec2 p){
-  vec3 col = (i == 0) ? vec3(0.95,0.76,0.28) : (i == 1) ? vec3(0.83,0.27,0.17) : vec3(0.13,0.24,0.58);
-  float b = floor(p.y*0.35 + 0.3*sin(p.x*0.2 + float(i)));
-  col = mix(col, kPal(hash11(b + float(i)*7.3)), step(0.5,b)*0.85);
-  col = mix(col, vec3(0.06,0.05,0.07), smoothstep(0.16,0.10,p.y));
-  return col*(0.97 + 0.04*vnoise(p*5.0));
-}
-
-vec3 layerStyle(int s, int i, vec2 p, float crest, float lat){
-  if(s >= 4) return decorLayer(s, i, p, crest, lat);
-  if(s == 0) return layerMonet(i, p);
-  if(s == 1) return layerVanGogh(i, p);
-  if(s == 2) return layerHokusai(i, p, crest);
-  return layerKandinsky(i, p);
-}
-
-vec3 layerColor(int i, vec2 lq, vec4 g){
-  vec2 p = vec2(lq.x, g.y);
-  vec3 c = vec3(0.0);
-  if(gM < 0.999){ gSeed = uSeedA; c = layerStyle(uStyleA, i, p, g.z, g.w); }
-  if(gM > 0.001){ gSeed = uSeedB; c = mix(c, layerStyle(uStyleB, i, p, g.z, g.w), gM); }
-  return c;
+vec3 paperTex(vec2 w){
+  float fib = 0.5*snoise(vec2(w.x*0.35, w.y*7.0)) + 0.5*snoise(vec2(w.x*5.0, w.y*0.6));
+  vec3 c = PAPER*(0.975 + 0.03*fib);
+  c *= 0.985 + 0.03*vnoise(w*9.0);
+  return c*(0.97 + 0.04*fbm3(w*0.05));
 }
 
 void main(){
-  float zk = uBaseH/uHalfH;
-  vec2 sp = vLocal*pow(zk, 0.93);            // le ciel est presque à l'infini
-  vec2 par = uCamTex*vec2(0.05,0.10);
-  vec2 q = sp + par;
-  vec2 off = vec2(par.x, 0.0);
+  vec2 w = vLocal + uCamTex;                               // coordonnées sur le rouleau
+  vec2 q = vec2(w.x, w.y + 20.0)*uScale + vec2(0.0, -2.5); // la peinture est ancrée au papier
 
-  gM = (uSeamOn > 0.5) ? seamMask(vLocal.x, vLocal.y + uCamTex.y) : 0.0;
-
-  vec2 q0, q1, q2;
-  vec4 g0 = layerGeo(0, q0);
-  vec4 g1 = layerGeo(1, q1);
-  vec4 g2 = layerGeo(2, q2);
-  float cover = max(g0.x, max(g1.x, g2.x));
-
-  vec3 col = vec3(0.0);
-  if(cover < 0.999){
-    float m = gM;
-    gProg = uProgA; gSeed = uSeedA;
-    col = skyStyle(uStyleA, q, off);
-    if(uSeamOn > 0.5){
-      gProg = 0.0; gSeed = uSeedB;
-      col = mix(col, skyStyle(uStyleB, q, off), m);
-    }
-
-    // formes synesthésiques : tableau de Kandinsky, ou ivresse de vitesse partout ailleurs
-    float wK = ((uStyleA == 3) ? (1.0 - m) : 0.0) + ((uStyleB == 3) ? m : 0.0);
-    float kw = max(wK, max(uFever, uGrace)*0.9);
-    if(kw > 0.01){
-      vec4 ks = kandShapes(q);
-      col = col*(1.0 - ks.a*kw) + ks.rgb*kw;
-    }
-
-    // stratosphère : courants ascendants et éclats
-    if(uAlt > 0.01){
-      float wz  = snoise(vec2(q.x*0.42, q.y*0.045 - uTime*0.55));
-      float wz2 = snoise(vec2(q.x*1.1 + 7.0, q.y*0.09 - uTime*0.9));
-      float streak = smoothstep(0.55,0.95,wz)*0.6 + smoothstep(0.70,0.98,wz2)*0.4;
-      col += vec3(1.0,0.93,0.78)*streak*uAlt*0.35;
-      vec2 tg = q*0.9;
-      vec2 tid = floor(tg);
-      vec2 tf = fract(tg) - 0.5 - (hash22(tid) - 0.5)*0.6;
-      float tw = step(0.90, hash21(tid + 0.5))*smoothstep(0.13,0.0,length(tf))
-               * (0.5 + 0.5*sin(uTime*4.0 + hash21(tid + 1.0)*TAU));
-      col += vec3(1.7,1.45,1.0)*tw*uAlt;
-    }
+  float m = (uSeamOn > 0.5) ? seamMask(vLocal.x, w.y) : 0.0;
+  gM = m;
+  gProg = 0.5; gSeed = uSeedA;
+  vec3 sky = skyStyle(uStyleA, q, uSunA);
+  if(uSeamOn > 0.5){
+    gSeed = uSeedB;
+    sky = mix(sky, skyStyle(uStyleB, q, uSunB), m);
+  }
+  float wK = ((uStyleA == 3) ? (1.0 - m) : 0.0) + ((uStyleB == 3) ? m : 0.0);
+  float kw = max(wK, max(uFever, uGrace)*0.9);
+  if(kw > 0.01){
+    vec4 ks = kandShapes(q);
+    sky = sky*(1.0 - ks.a*kw) + ks.rgb*kw;
   }
 
-  if(g0.x > 0.001) col = mix(col, layerColor(0, q0, g0), g0.x);
-  if(g1.x > 0.001) col = mix(col, layerColor(1, q1, g1), g1.x);
-  if(g2.x > 0.001) col = mix(col, layerColor(2, q2, g2), g2.x);
+  vec3 paper = paperTex(w);
+  // devant l'esprit : le papier nu, à peine teinté par la peinture à venir
+  vec3 col = paper*mix(vec3(1.0), 0.5 + 0.5*sky, 0.13);
 
+  // derrière lui : la couleur a pris. Son bord bave comme une aquarelle encore humide.
+  float bleed = 1.7*snoise(vec2(w.y*0.10, uTime*0.05 + 1.0)) + 0.8*snoise(vec2(w.y*0.45, uTime*0.08 + 3.0)) + 0.3*snoise(w*1.1);
+  float f = uFront - vLocal.x + bleed;
+  float painted = smoothstep(-1.4, 1.0, f);
+  float bubble = smoothstep(7.5 + 6.0*uGrace, 2.5, length(vLocal - uPlayer) + 1.5*snoise(w*0.5 + uTime*0.1));
+  painted = max(max(painted, bubble*0.9), uReveal);
+  vec3 paint = sky*(0.55 + 0.45*paper/PAPER);              // la peinture garde le grain du papier
+  col = mix(col, paint, painted);
+  col *= 1.0 - 0.14*smoothstep(0.38, 0.0, abs(painted - 0.5))*(1.0 - uReveal);   // cerne du lavis
+
+  // le Blanc : la toile vierge reprend ce qui a été peint
+  if(uBlancOn > 0.5){
+    float e = uBlancX - vLocal.x + 1.5*snoise(vec2(w.y*0.2, uTime*0.3)) + 0.6*snoise(vec2(w.y*0.9, uTime*0.5));
+    col = mix(col, mix(vec3(luma(col)), paper, 0.6), smoothstep(-9.0, 0.0, e)*0.55);
+    col = mix(col, paper*1.01, smoothstep(-1.2, 1.4, e));
+  }
+
+  // bords frangés du rouleau, posé sur la table de l'atelier
+  float outside = max(uBand.x - vLocal.y, vLocal.y - uBand.y)
+                + 0.20*snoise(vec2(w.x*0.8, 2.0)) + 0.06*snoise(vec2(w.x*4.0, 5.0));
+  vec3 table = vec3(0.115,0.080,0.058)*(0.82 + 0.30*snoise(vec2(w.x*0.06, w.y*1.6)) + 0.10*snoise(vec2(w.x*0.4, w.y*9.0)));
+  table *= 1.0 - 0.55*smoothstep(2.4, 0.0, outside);       // ombre portée du papier
+  col *= 1.0 - 0.06*smoothstep(-0.5, 0.0, outside);
+  col = mix(col, table, smoothstep(-0.03, 0.03, outside));
   gl_FragColor = vec4(col, 1.0);
 }
 `;
 
 /* -------------------------------------------------------------------------- */
-/*  VAGUES DE PEINTURE (terrain)                                               */
+/*  LES TRAITS : encre, vermillon, outremer — rubans peints au pinceau         */
 /* -------------------------------------------------------------------------- */
 
-export const TERRAIN_VERT = /* glsl */ `
-uniform vec2 uCamTex;
-attribute vec3 aData;       // (profondeur sous la surface, pente, hauteur de surface)
-varying float vX;
-varying vec3 vData;
-varying vec2 vRel;
+export const STROKE_VERT = /* glsl */ `
+attribute vec4 aS;      // (longueur le long du trait, travers, demi-largeur, naissance)
+attribute vec4 aT;      // (type, graine, longueur totale, dorure)
+attribute vec2 aM;      // (opacité, impulsion)
+varying vec4 vS;
+varying vec4 vT;
+varying vec2 vM;
 void main(){
-  vData = aData;
-  vRel = position.xy;
-  vX = position.x + uCamTex.x;
+  vS = aS; vT = aT; vM = aM;
   gl_Position = projectionMatrix*viewMatrix*vec4(position, 1.0);
 }
 `;
 
-// Occulteur : écrit seulement la profondeur pour épargner au ciel les pixels cachés
-export const OCCLUDER_VERT = /* glsl */ `
-uniform float uMargin;
-attribute vec3 aData;
-void main(){
-  vec3 p = position;
-  if(aData.x < 0.0) p.y -= uMargin + 0.35;
-  gl_Position = projectionMatrix*viewMatrix*vec4(p, 1.0);
-}
-`;
-export const OCCLUDER_FRAG = /* glsl */ `
-void main(){ gl_FragColor = vec4(0.0); }
-`;
+export const STROKE_FRAG = /* glsl */ `
+precision highp float;
+#define PI 3.14159265359
+#define TAU 6.28318530718
+uniform float uTime;
+` + NOISE + /* glsl */ `
+varying vec4 vS;
+varying vec4 vT;
+varying vec2 vM;
 
-export const TERRAIN_FRAG = UNIFORMS + NOISE + MORPH + DECOR_COMMON + /* glsl */ `
-varying float vX;
-varying vec3 vData;
-varying vec2 vRel;
-
-// p = (x monde, profondeur sous la surface) : les touches épousent la vague.
-
-/* MONET : eau irisée et nénuphars lumineux */
-vec3 monetWater(float dep, float rnd, float n, float rf){
-  vec3 col = mix(vec3(0.60,0.80,0.78), vec3(0.24,0.52,0.58), smoothstep(0.0,3.5,dep));
-  col = mix(col, vec3(0.17,0.25,0.46), smoothstep(2.5,12.0,dep));
-  col = mix(col, vec3(0.30,0.20,0.42), smoothstep(9.0,24.0,dep)*0.6);
-  float j = (rnd - 0.5)*0.55;
-  vec3 irid = 0.62 + 0.38*cos(TAU*((n + j)*0.9 + vec3(0.02,0.36,0.68)));
-  col = mix(col, irid, 0.30*smoothstep(7.0,0.5,dep));
-  col = mix(col, vec3(1.0,0.86,0.66), smoothstep(0.30,0.80,rf + j)*0.55*smoothstep(6.0,0.0,dep));
-  col = mix(col, vec3(0.80,0.70,0.90), smoothstep(-0.30,-0.80,rf + j)*0.35*smoothstep(8.0,0.0,dep));
-  return col*mix(vec3(1.06,0.99,0.93), vec3(0.93,0.99,1.08), fract(rnd*5.3))*(0.93 + 0.13*rnd);
-}
-
-vec3 terrMonet(vec2 p, float hn){
-  float t = uTime;
-  // champs de reflets (distorsion de domaine), communs aux deux nappes de touches
-  vec2 w = vec2(p.x*0.11, p.y*0.45);
-  w += 0.5*vec2(snoise(w*1.9 + vec2(0.0, t*0.07)), snoise(w*1.9 + 31.0 - vec2(t*0.05, 0.0)));
-  float n = snoise(w + vec2(t*0.03, 0.0));
-  float rf = snoise(vec2(p.x*0.22 + t*0.05, p.y*2.1 - t*0.12));
-  Dab d = dab(p, vec2(1.9,0.38), 0.9);
-  Dab d2 = dab(p + vec2(0.9,0.21), vec2(1.4,0.30), 0.9);
-  vec3 col = mix(monetWater(max(d.c.y, 0.0), d.rnd, n, rf),
-                 monetWater(max(d2.c.y - 0.21, 0.0), d2.rnd, n, rf), d2.blob*0.94);
-  float bristle = snoise(vec2(p.x*0.9, p.y*10.0));
-  col *= 0.97 + 0.03*bristle;
-  col += impasto(mix(0.35, 0.6 + 0.4*d2.blob, d2.blob)*(0.8 + 0.2*bristle), p)*0.06;
-
-  // nénuphars
-  for(int row=0; row<2; row++){
-    float fr = float(row);
-    float cell = (row == 0) ? 6.5 : 4.3;
-    float y0   = (row == 0) ? 0.85 : 2.3;
-    float sc   = (row == 0) ? 1.0 : 0.7;
-    float gx = p.x/cell + fr*0.37;
-    float id = floor(gx);
-    if(hash11(id*1.37 + fr*11.0) > 0.42){
-      vec2 lp = vec2((fract(gx) - 0.5)*cell - (hash11(id + 5.0) - 0.5)*cell*0.4,
-                     p.y - y0 - (hash11(id + 8.0) - 0.5)*0.5);
-      float pad = length(lp/vec2(1.15*sc, 0.27*sc));
-      vec3 pc = mix(vec3(0.24,0.48,0.33), vec3(0.52,0.72,0.40), smoothstep(0.95,0.25,pad));
-      pc *= 0.9 + 0.2*d.rnd;
-      col = mix(col, pc, smoothstep(1.0,0.86,pad)*0.92);
-      vec2 fp = (lp - vec2(0.2*sc, -0.15*sc))/vec2(0.40*sc, 0.23*sc);
-      float fl = length(fp);
-      float petals = 0.82 + 0.18*cos(5.0*atan(fp.y, fp.x));
-      float breath = 0.75 + 0.25*sin(t*1.3 + id*2.1);
-      vec3 flc = mix(vec3(1.0,0.58,0.74), vec3(1.5,1.12,1.18), smoothstep(0.9,0.1,fl));
-      col = mix(col, flc, smoothstep(petals, petals - 0.25, fl));
-      col += vec3(1.0,0.62,0.75)*exp(-fl*fl*1.3)*0.30*breath;
-    }
-  }
-  // lumière sur la crête
-  col = mix(col, vec3(1.0,0.96,0.86), smoothstep(0.22,0.0,p.y)*0.75);
-  return col;
-}
-
-/* VAN GOGH : blés de cadmium sur bleu de Prusse, empâtements */
-vec3 terrVanGogh(vec2 p, float hn){
-  float t = uTime;
-  float s = p.y*1.75 + 0.6*snoise(vec2(p.x*0.13, p.y*0.22)) + 0.12*snoise(vec2(p.x*0.9, p.y*0.5));
-  float band = floor(s), fs = fract(s);
-  float hb = hash11(band*0.913 + 0.4);
-  float along = p.x + ((hb > 0.5) ? 1.0 : -1.0)*t*0.3;      // les touches rampent le long de la vague
-  vec2 bs = brushStroke(along, fs, band, 2.2 + 2.2*hb);
-  float n = snoise(vec2(p.x*0.11, p.y*0.2 + 7.0));
-  float L = p.y + (bs.y - 0.5)*3.2 + n*1.6;
-  vec3 col = mix(vec3(1.0,0.83,0.20), vec3(0.94,0.58,0.10), smoothstep(-0.5,2.2,L));
-  col = mix(col, vec3(0.40,0.52,0.18), smoothstep(1.8,4.2,L));
-  col = mix(col, vec3(0.08,0.29,0.36), smoothstep(3.6,7.5,L));
-  col = mix(col, vec3(0.04,0.10,0.27), smoothstep(6.5,16.0,L));
-  // accents : bleu céruléen dans l'ombre, jaune de Naples sur la crête
-  col = mix(col, vec3(0.22,0.48,0.80), step(0.86,bs.y)*smoothstep(2.5,5.5,p.y)*0.8);
-  col = mix(col, vec3(1.08,0.96,0.58), step(bs.y,0.16)*smoothstep(3.0,0.0,p.y)*0.8);
-  float bris = snoise(vec2(along*0.45, fs*8.0 + band*3.1));
-  col *= 1.0 + 0.09*bris;
-  col = mix(vec3(0.03,0.06,0.14), col, mix(0.38,1.0,bs.x));
-  col *= 1.0 + impasto(bs.x*(0.8 + 0.2*bris), p)*0.5;
-  // cerne sombre de la crête
-  col = mix(col, vec3(0.05,0.07,0.14), smoothstep(0.13,0.05,p.y)*0.8);
-  return col;
-}
-
-/* HOKUSAI : indigo, bandes de contour, écume fractale en griffes */
-float hokFoam(vec2 p, float hn){
-  float cr = smoothstep(-0.2,0.9,hn);
-  float fing = 0.5*snoise(vec2(p.x*1.4, 3.7)) + 0.3*snoise(vec2(p.x*3.3, p.y*0.5 + 9.0)) + 0.12*snoise(vec2(p.x*7.0, p.y*1.5));
-  return max(0.14, 0.22 + cr*(1.15 + 1.25*fing) + 0.25*abs(fing));
-}
-
-vec3 terrHokusai(vec2 p, float hn){
-  float dep = p.y;
-  vec3 col = mix(vec3(0.09,0.17,0.37), vec3(0.05,0.09,0.22), smoothstep(2.0,14.0,dep));
-  float wv = dep*1.25 + 0.9*snoise(vec2(p.x*0.09, dep*0.18));
-  float st = sin(wv*PI);
-  col = mix(col, vec3(0.34,0.50,0.68), smoothstep(0.15,0.35,st)*0.75*smoothstep(11.0,1.0,dep));
-  col = mix(col, vec3(0.74,0.80,0.76), smoothstep(0.90,0.97,st)*0.6*smoothstep(8.0,0.5,dep));
-  float fo = hokFoam(p, hn);
-  vec3 fc = vec3(0.96,0.93,0.84);
-  fc = mix(fc, vec3(0.72,0.80,0.82), smoothstep(0.1,0.6,snoise(vec2(p.x*1.1, dep*2.6 + 2.0)))*0.55*smoothstep(0.1,0.5,dep));
-  col = mix(col, fc, smoothstep(fo + 0.03, fo - 0.03, dep));
-  col = mix(col, vec3(0.05,0.08,0.20), smoothstep(0.075,0.02,abs(dep - fo))*0.85);
-  col *= 0.965 + 0.045*vnoise(p*vec2(14.0,20.0));
-  col *= 0.985 + 0.025*snoise(vec2(p.x*0.7, dep*13.0));
-  return col;
-}
-
-// gouttelettes d'écume au-dessus des crêtes (p.y < 0 au-dessus de la surface)
-float hokSpray(vec2 p, float hn){
-  float up = -p.y;
-  float cr = smoothstep(0.1,0.9,hn);
-  vec2 g = vec2(p.x, up)*1.55;
-  vec2 id = floor(g);
-  vec2 f = fract(g) - 0.5 - (hash22(id + 7.0) - 0.5)*0.4;
-  float prob = cr*smoothstep(1.9,0.1,up);
-  float rad = 0.16 + 0.22*hash21(id + 3.0);
-  return step(1.0 - 0.55*prob, hash21(id))*smoothstep(rad, rad - 0.09, length(f));
-}
-
-/* KANDINSKY : bandes géométriques, motifs, cernes noirs, réaction au son */
-vec3 terrKandinsky(vec2 p, float hn){
-  float t = uTime;
-  float dep = p.y;
-  const vec3 BLK = vec3(0.06,0.05,0.07);
-  float wob = 0.35*sin(p.x*0.21 + t*0.3) + 0.2*sin(p.x*0.53 - t*0.2);
-  float sc = 0.62*(1.0 - 0.06*uBands.x);
-  float s = (dep + wob*smoothstep(0.0,2.0,dep))*sc;
-  float band = floor(s), fs = fract(s);
-  float hb = hash11(band*1.37 + 2.0);
-  vec3 col = kPal(hb*3.7 + 0.13);
-  float cellW = 1.6 + 2.0*hash11(band + 9.0);
-  float gx = p.x/cellW;
-  float cid = floor(gx), cf = fract(gx);
-  float mt = floor(hash11(band*2.9 + 4.0)*4.0);
-  vec3 c2 = kPal(hash11(band*5.1 + 7.0) + 0.45);
-  if(mt < 1.0){
-    col = mix(col, c2, mod(cid + floor(fs*2.0), 2.0));
-  } else if(mt < 2.0){
-    vec2 dp = vec2((cf - 0.5)*cellW, (fs - 0.5)/sc);
-    float r = 0.32*(1.0 + 0.6*uPulse*hash11(cid + band));
-    col = mix(col, c2, smoothstep(r, r - 0.06, length(dp)));
-  } else if(mt < 3.0){
-    col = mix(col, c2, step(0.5, fract((p.x + dep*0.8)*0.9))*0.9);
-  }
-  col += 0.22*uPulse*step(0.7, hash11(band*3.3 + floor(t*2.0)));
-  col = mix(BLK, col, smoothstep(0.05,0.10, min(fs, 1.0 - fs)/sc));
-  col = mix(col, BLK, smoothstep(0.20,0.14,dep));
-  col *= 0.96 + 0.05*vnoise(p*7.0);
-  return col;
-}
-
-` + DECOR_TERRAIN + /* glsl */ `
-vec3 terrStyle(int s, vec2 p, float hn){
-  if(s >= 4) return decorTerrain(s, p, hn);
-  if(s == 0) return terrMonet(p, hn);
-  if(s == 1) return terrVanGogh(p, hn);
-  if(s == 2) return terrHokusai(p, hn);
-  return terrKandinsky(p, hn);
-}
+const float BODY = 0.70;     // part du ruban occupée par le trait ; le reste est sa marge de diffusion
 
 void main(){
-  float dep = vData.x;
-  float hn = clamp(vData.z/uAmp, -1.3, 1.3);
-  // bord vivant : la surface tremble comme un trait de pinceau
-  float wob = 0.045*snoise(vec2(vX*1.7, uTime*0.25)) + 0.02*snoise(vec2(vX*5.0, 1.0));
-  float d2 = dep + wob;
-  float aa = fwidth(dep)*1.2 + 0.004;
-  float body = smoothstep(-aa, aa, d2);
-  vec2 p = vec2(vX, max(d2, 0.0));
+  float L = vS.x, v = vS.y, hw = vS.z, age = uTime - vS.w;
+  float type = vT.x, seed = vT.y, total = vT.z, gilt = vT.w;
+  float av = abs(v)/BODY;
+  float wet = 1.0 - smoothstep(0.25, 1.5, age);
 
-  gSlope = vData.y;
-  float m = (uSeamOn > 0.5) ? seamMask(vRel.x, vRel.y + uCamTex.y) : 0.0;
-  gSeed = uSeedA;
-  vec3 col = terrStyle(uStyleA, p, hn);
-  if(uSeamOn > 0.5){
-    gSeed = uSeedB;
-    col = mix(col, terrStyle(uStyleB, p, hn), m);
+  // bord vivant du trait
+  float edge = av + 0.09*snoise(vec2(L*1.4, seed*31.0 + sign(v)*3.0)) + 0.05*snoise(vec2(L*5.0, seed*17.0 + v));
+  // charge du pinceau : pleine au départ, épuisée en bout de geste ; un trait fin est un trait sec
+  float load = smoothstep(0.0, 1.0, L)*smoothstep(0.0, 2.2, total - L)*smoothstep(0.22, 0.46, hw);
+  float bristle = snoise(vec2(L*0.30 + seed*40.0, v*12.0));
+  float dry = smoothstep(-0.35 - 1.3*load, 0.25 - 1.3*load, bristle);
+  float solid = smoothstep(1.0, 0.86, edge)*dry;
+
+  vec3 pig;
+  float body = 1.0;
+  if(type < 0.5){
+    pig = vec3(0.105,0.085,0.090);                                    // encre : il glisse
+  } else if(type < 1.5){
+    pig = vec3(0.86,0.20,0.09);                                       // vermillon : il s'élance
+    float ch = fract(L*0.55 - uTime*1.8 - abs(v)*1.1);
+    pig = mix(pig, vec3(1.0,0.56,0.26), smoothstep(0.72,0.90,ch)*0.8);
+  } else if(type < 2.5){
+    pig = vec3(0.10,0.22,0.68);                                       // outremer : il rebondit
+    pig = mix(pig, vec3(0.56,0.76,1.0), smoothstep(0.27,0.18,length(vec2(fract(L*0.8) - 0.5, v*0.9)))*0.75);
+    pig *= 1.0 + 0.9*vM.y;
+  } else if(type < 3.5){
+    pig = vec3(1.02,0.76,0.26)*(0.85 + 0.30*bristle);                 // or : inspiration, filet de secours
+  } else if(type < 4.5){
+    pig = vec3(0.30,0.36,0.52); body = 0.62;                          // trait du maître : lavis indigo
+    solid = smoothstep(1.0, 0.70, edge);
+  } else if(type < 5.5){
+    pig = vec3(0.07,0.055,0.06);                                      // barre : encre épaisse
+    solid = smoothstep(1.0, 0.90, edge);
+  } else {
+    pig = vec3(0.45,0.42,0.40);                                       // guide : pointillé au crayon
+    body = 0.55*step(0.5, fract(L*0.9));
+    solid = smoothstep(0.55, 0.35, av);
   }
 
-  // ivresse de vitesse : la géométrie contamine la vague
-  float fev = max(uFever, uGrace);
-  if(fev > 0.01 && uStyleA != 3){
-    float veil = smoothstep(0.25,0.75, 0.5 + 0.5*snoise(vec2(vX*0.07 - uTime*0.4, dep*0.3)));
-    col = mix(col, terrKandinsky(p, hn), fev*0.55*veil);
-  }
+  // densité : cerne plus sombre au bord, cœur un peu délavé quand le pinceau s'épuise
+  float dens = body*(0.80 + 0.20*smoothstep(0.45, 0.95, edge) - 0.10*(1.0 - load)*(0.5 + 0.5*bristle));
+  vec3 col = pig + vec3(0.5)*wet*smoothstep(0.30, 0.0, abs(v/BODY + 0.35))*0.35;   // reflet d'encre fraîche
+  // dorure : l'esprit laisse de l'or là où il a glissé
+  float flake = 0.6 + 0.4*hash21(floor(vec2(L*3.0, v*6.0)) + seed*9.0);
+  float g = gilt*smoothstep(0.75, 0.2, av)*step(type, 2.5);
+  col = mix(col, vec3(1.10,0.84,0.32)*flake*(1.0 + 0.3*sin(uTime*3.0 + L*2.0)), g*0.8);
 
-  // l'esprit éclaire la peinture
-  vec2 dl = vRel - uPlayer;
-  col += vec3(1.0,0.70,0.28)*exp(-dot(dl,dl)*0.05)*0.16*(0.6 + uRadiance);
-
-  // gouttelettes d'écume de l'estampe
-  float wH = ((uStyleA == 2) ? (1.0 - m) : 0.0) + ((uStyleB == 2) ? m : 0.0);
-  float spray = 0.0;
-  if(wH > 0.001 && d2 < 0.0) spray = hokSpray(vec2(vX, d2), hn)*wH;
-
-  col = mix(vec3(0.96,0.93,0.84), col, body);
-  gl_FragColor = vec4(col, max(body, spray));
-}
-`;
-
-/* -------------------------------------------------------------------------- */
-/*  RUBANS SUSPENDUS : coups de pinceau flottants sur lesquels on glisse       */
-/* -------------------------------------------------------------------------- */
-
-export const RIBBON_VERT = /* glsl */ `
-uniform vec2 uCamTex;
-attribute vec4 aRib;        // (t le long du ruban, profondeur, épaisseur, graine)
-varying vec4 vRib;
-varying float vX;
-varying vec2 vRel;
-void main(){
-  vRib = aRib;
-  vRel = position.xy;
-  vX = position.x + uCamTex.x;
-  gl_Position = projectionMatrix*viewMatrix*vec4(position, 1.0);
-}
-`;
-
-export const RIBBON_FRAG = UNIFORMS + NOISE + MORPH + DECOR_COMMON + DECOR_RIBBON + /* glsl */ `
-varying vec4 vRib;
-varying float vX;
-varying vec2 vRel;
-
-vec3 ribStyle(int s, vec2 p, float v, float n1, float n2, float seed){
-  if(s >= 4) return decorRibbon(s, p, v, n1, n2, seed);
-  if(s == 0){
-    // Monet : glycine et menthe, rehauts crème
-    vec3 c = mix(vec3(0.80,0.66,0.90), vec3(0.62,0.80,0.80), smoothstep(-0.5,0.6,n2)*0.7);
-    c = mix(c, vec3(1.0,0.90,0.84), smoothstep(0.25,0.8,n1)*0.55);
-    c = mix(c, vec3(0.96,0.70,0.78), smoothstep(-0.2,-0.8,n1)*0.4);
-    return mix(c, vec3(0.44,0.40,0.70), smoothstep(0.35,1.0,v)*0.75);
-  }
-  if(s == 1){
-    // Van Gogh : volute jaune pâle et bleu, sillons sombres
-    float sb = v*4.0 + 0.4*n2;
-    float hb = hash11(floor(sb) + seed*31.0);
-    vec3 c = mix(vec3(0.98,0.85,0.36), vec3(0.40,0.62,0.88), step(0.5,hb));
-    c = mix(c, vec3(0.95,0.95,0.85), smoothstep(0.4,0.8,n1)*0.5);
-    return mix(vec3(0.04,0.08,0.20), c, mix(0.45,1.0,pow(sin(PI*fract(sb)),0.6)));
-  }
-  if(s == 2){
-    // Hokusai : nuage-vague indigo coiffé d'écume
-    float fo = 0.30 + 0.16*n2 + 0.08*n1;
-    vec3 c = mix(vec3(0.12,0.22,0.44), vec3(0.36,0.52,0.70), smoothstep(0.2,0.5,sin(v*14.0 + n2)));
-    c = mix(c, vec3(0.96,0.93,0.84), smoothstep(fo + 0.03, fo - 0.03, v));
-    return mix(c, vec3(0.05,0.08,0.20), smoothstep(0.06,0.015,abs(v - fo))*0.85);
-  }
-  // Kandinsky : aplat franc, bande de motifs, cerne noir
-  vec3 c = kPal(seed*7.0);
-  c = mix(c, kPal(seed*7.0 + 0.45), step(0.35,v)*step(v,0.6)*step(0.5,fract(p.x*0.45)));
-  return mix(c, vec3(0.06,0.05,0.07), smoothstep(0.74,0.80,v));
-}
-
-void main(){
-  float t = vRib.x, dep = vRib.y, th = max(vRib.z, 0.001), seed = vRib.w;
-  float v = dep/th;
-  float aa = fwidth(dep)*1.2 + 0.004;
-  vec2 p = vec2(vX + seed*91.0, dep);
-  float n1 = snoise(vec2(p.x*0.30, v*7.0 + seed*13.0));    // stries de poils du pinceau
-  float n2 = snoise(vec2(p.x*0.10, v*3.0 - seed*7.0));
-
-  // forme : arête supérieure nette, dessous et extrémités en brosse sèche
-  float top = smoothstep(-aa, aa, dep);
-  float a = top*smoothstep(1.0,0.72, v + 0.22*n1);
-  a *= smoothstep(0.0,0.06, min(t, 1.0 - t) + 0.03*n1);
-
-  gSeed = uSeedA;
-  vec3 col = ribStyle(uStyleA, p, v, n1, n2, seed);
-  if(uSeamOn > 0.5){
-    gSeed = uSeedB;
-    col = mix(col, ribStyle(uStyleB, p, v, n1, n2, seed), seamMask(vRel.x, vRel.y + uCamTex.y));
-  }
-  col *= 1.0 + impasto((0.6 + 0.4*n1)*smoothstep(1.0,0.6,v), p)*0.35;
-
-  // rail de lumière : signale la surface de glisse
-  float rw = 0.17*pow(uHalfH/uBaseH, 0.7);
-  float rail = smoothstep(rw, rw*0.18, dep)*top;
-  col = mix(col, vec3(1.30,1.08,0.70), rail*(0.72 + 0.28*sin(uTime*2.2 + p.x*0.35)));
-
-  vec2 dl = vRel - uPlayer;
-  col += vec3(1.0,0.70,0.28)*exp(-dot(dl,dl)*0.05)*0.22*(0.6 + uRadiance);
-
-  gl_FragColor = vec4(col, a);
+  float A = solid*dens;
+  // tant que c'est humide, le pigment diffuse ; une fois sec, il laisse un cerne
+  A = max(A, wet*smoothstep(1.42, 0.95, edge)*0.30*body);
+  A = max(A, (1.0 - wet)*smoothstep(0.07, 0.0, abs(edge - 0.97))*0.22*body);
+  // réserve : un liseré de papier autour du trait, pour qu'il se lise aussi sur la peinture
+  float res = smoothstep(1.43, 1.02, edge)*0.42*step(type, 5.5);
+  vec3 rgb = col*A + vec3(0.957,0.938,0.895)*res*(1.0 - A);
+  gl_FragColor = vec4(rgb, A + res*(1.0 - A))*vM.x;
 }
 `;
 
@@ -1035,6 +684,7 @@ void main(){
   vec2 t2 = sh + mix(vec2(-0.45,-0.04), vec2(-0.86,-0.56 - flap*0.8), uWing);
   float wing2 = min(sdSeg(wp, sh, e2, 0.11, 0.08), sdSeg(wp, e2, t2, 0.08, 0.010));
   float d = smin(body, min(wing1, wing2), 0.08);
+  float board = sdSeg(p, vec2(-0.60,-0.36), vec2(0.70,-0.33), 0.055, 0.040);     // la planche
 
   float aa = fwidth(d) + 0.004;
   float fill = smoothstep(aa, -aa, d);
@@ -1055,7 +705,8 @@ void main(){
   float veil = exp(-dd*4.5)*0.50*(1.0 - fill);
   float fade = smoothstep(2.35,1.6,length(vP));
   fade *= mix(1.0, 0.30 + 0.70*step(0.5, fract(uTime*7.0)), uGhost);
-  gl_FragColor = vec4((col*fill + halo + ink*0.5*veil)*fade, max(fill, veil)*fade);    // alpha prémultiplié
+  float bf = smoothstep(aa, -aa, board)*(1.0 - fill);
+  gl_FragColor = vec4(((col*fill + halo + ink*0.5*veil)*(1.0 - bf) + ink*0.55*bf)*fade, max(max(fill, veil), bf)*fade);    // alpha prémultiplié
 }
 `;
 
@@ -1224,12 +875,31 @@ vec4 gadget(float kind){
     col *= 1.0 + hit;
     return vec4(col*a, a);
   }
-  // tache d'encre : noire, bords vivants, liseré cramoisi pour dire le danger
-  float edge = 0.60 + 0.06*sin(ang*5.0 + uTime*1.3 + sd*30.0) + 0.05*sin(ang*9.0 - uTime*2.1) + 0.05*sin(ang*3.0 + sd*11.0);
-  a = smoothstep(edge, edge - 0.07, r);
-  col = vec3(0.05,0.03,0.07) + vec3(0.55,0.05,0.12)*smoothstep(edge - 0.28, edge, r)*0.85;
-  float aura = exp(-max(r - edge, 0.0)*7.0)*0.40*(0.75 + 0.25*sin(uTime*4.0 + sd*20.0));
-  return vec4(col*a + vec3(0.45,0.02,0.10)*aura*(1.0 - a), max(a, aura*0.7));
+  if(kind < 8.5){
+    // tache d'encre : noire, bords vivants, liseré cramoisi pour dire le danger
+    float edge = 0.60 + 0.06*sin(ang*5.0 + uTime*1.3 + sd*30.0) + 0.05*sin(ang*9.0 - uTime*2.1) + 0.05*sin(ang*3.0 + sd*11.0);
+    a = smoothstep(edge, edge - 0.07, r);
+    col = vec3(0.05,0.03,0.07) + vec3(0.55,0.05,0.12)*smoothstep(edge - 0.28, edge, r)*0.85;
+    float aura = exp(-max(r - edge, 0.0)*7.0)*0.40*(0.75 + 0.25*sin(uTime*4.0 + sd*20.0));
+    return vec4(col*a + vec3(0.45,0.02,0.10)*aura*(1.0 - a), max(a, aura*0.7));
+  }
+  if(kind < 9.5){
+    // éclaboussure : la trace que laisse une réception
+    float e = 0.50 + 0.13*sin(ang*3.0 + sd*40.0) + 0.09*sin(ang*7.0 + sd*13.0) + 0.06*sin(ang*13.0 + sd*5.0);
+    a = smoothstep(e, e - 0.10, r);
+    return vec4(vColor.rgb*a, a)*min(vColor.a, 1.0)*0.9;
+  }
+  // goutte de pigment à cueillir : vermillon ou outremer
+  vec2 dp = u - vec2(0.0, -0.20);
+  float drop = max(smoothstep(0.44, 0.40, length(dp)),
+                   step(0.0, dp.y)*smoothstep(0.0, 0.04, 0.44*(1.0 - dp.y/1.05) - abs(dp.x)));
+  float rim = max(smoothstep(0.52, 0.48, length(dp)),
+                  step(0.0, dp.y)*smoothstep(0.0, 0.04, 0.52*(1.0 - dp.y/1.16) - abs(dp.x)));
+  col = vColor.rgb*(0.85 + 0.35*smoothstep(0.3, -0.5, u.y));
+  col = mix(col, vec3(1.0), smoothstep(0.13, 0.06, length(u - vec2(-0.14, -0.30)))*0.8);
+  col = mix(vec3(0.16,0.09,0.06), col, drop);
+  add = exp(-r*r*3.0)*0.25*(0.75 + 0.25*sin(uTime*3.0 + sd*40.0));
+  return vec4(col*rim + vColor.rgb*add*(1.0 - rim), rim);
 }
 
 void main(){

@@ -7,26 +7,29 @@
   <link rel="icon" href="data:,">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400;1,500&display=swap" rel="stylesheet">
   <style>
     :root {
       --ivoire: #f6ead2;
       --or: #ffd88a;
       --sepia: #2a1a0e;
+      --encre: #1b1617;
+      --vermillon: #db3317;
+      --outremer: #1a38ad;
       --serif: 'Cormorant Garamond', 'Cormorant', Garamond, 'Times New Roman', serif;
     }
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0907; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #1a120c; }
     body { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; font-family: var(--serif); }
 
     #toile { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
-    body.en-jeu #toile { cursor: none; }
+    body.en-jeu, body.en-jeu #toile { cursor: none; }
 
     /* ------------------------------ accueil ------------------------------ */
     #accueil {
       position: fixed; inset: 0;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: clamp(1.6rem, 5vh, 3.4rem);
-      background: radial-gradient(ellipse at 50% 46%, rgba(26, 15, 8, .34) 0%, rgba(14, 8, 5, .58) 62%, rgba(7, 4, 3, .82) 100%);
+      gap: clamp(1.1rem, 3.4vh, 2.4rem);
+      background: radial-gradient(ellipse at 50% 46%, rgba(26, 15, 8, .50) 0%, rgba(14, 8, 5, .70) 62%, rgba(7, 4, 3, .88) 100%);
       color: var(--ivoire);
       transition: opacity 1.2s ease, visibility 0s linear 1.2s;
     }
@@ -38,18 +41,18 @@
       text-shadow: 0 2px 30px rgba(10, 5, 2, .55);
       animation: eclore 2.6s cubic-bezier(.2, .7, .2, 1) both;
     }
-    h1 .atelier {
-      display: block; font-size: clamp(2.2rem, 8vw, 6.6rem);
-      letter-spacing: .42em; margin-right: -.42em; text-transform: uppercase;
-    }
+    h1 .atelier { display: block; font-size: clamp(2.1rem, 7.4vw, 6rem); letter-spacing: .42em; margin-right: -.42em; text-transform: uppercase; }
     h1 .onirique {
-      display: block; margin-top: .12em;
-      font-style: italic; font-size: clamp(2rem, 7vw, 5.8rem); letter-spacing: .08em;
-      color: var(--or);
-      text-shadow: 0 0 34px rgba(255, 190, 90, .45), 0 2px 30px rgba(10, 5, 2, .55);
+      display: block; margin-top: .12em; font-style: italic; font-size: clamp(1.9rem, 6.4vw, 5.2rem); letter-spacing: .08em;
+      color: var(--or); text-shadow: 0 0 34px rgba(255, 190, 90, .45), 0 2px 30px rgba(10, 5, 2, .55);
     }
+    .devise {
+      margin: 0; text-align: center; font: italic 400 clamp(1.1rem, 2.3vw, 1.7rem)/1.35 var(--serif); letter-spacing: .04em;
+      animation: eclore 2.6s .3s cubic-bezier(.2, .7, .2, 1) both;
+    }
+    .devise b { font-weight: 500; color: var(--or); }
 
-    .modes { display: flex; flex-wrap: wrap; justify-content: center; gap: clamp(.9rem, 2.4vw, 1.8rem); animation: eclore 2.6s .5s cubic-bezier(.2, .7, .2, 1) both; }
+    .modes { display: flex; flex-wrap: wrap; justify-content: center; gap: clamp(.9rem, 2.4vw, 1.8rem); animation: eclore 2.6s .6s cubic-bezier(.2, .7, .2, 1) both; }
     .mode {
       display: flex; flex-direction: column; align-items: center; gap: .5em;
       min-width: 13.5em; padding: 1em 2.2em 1.05em;
@@ -69,78 +72,114 @@
       letter-spacing: .16em;
     }
     .aide {
-      margin: 0; text-align: center; font-size: clamp(.82rem, 1.5vw, 1rem); font-style: italic;
-      letter-spacing: .08em; line-height: 1.7; opacity: .78;
+      margin: 0; display: grid; grid-template-columns: auto auto; column-gap: 1.1em; row-gap: .35em; align-items: baseline;
+      font-size: clamp(.86rem, 1.5vw, 1.04rem); letter-spacing: .05em; opacity: .9;
       animation: eclore 2.6s .9s cubic-bezier(.2, .7, .2, 1) both;
     }
-    .aide b { font-weight: 500; font-style: normal; letter-spacing: .14em; color: var(--or); }
+    .aide dt { text-align: right; font-weight: 500; letter-spacing: .12em; color: var(--or); }
+    .aide dd { margin: 0; font-style: italic; }
+    .aide i.e { display: inline-block; width: .7em; height: .7em; border-radius: 50%; margin-right: .35em; vertical-align: baseline; border: 1px solid rgba(246, 234, 210, .7); }
 
     /* --------------------------- affichage en jeu ------------------------- */
-    #hud {
-      position: fixed; inset: 0; pointer-events: none; color: var(--ivoire);
-      opacity: 0; transition: opacity .8s ease;
-      filter: drop-shadow(0 1px 6px rgba(20, 10, 4, .65));
-    }
+    #hud { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity .8s ease; color: var(--sepia); }
     #hud.visible { opacity: 1; }
     #hud .gauche { position: absolute; left: clamp(14px, 2.4vw, 34px); top: clamp(12px, 2.2vw, 28px); display: flex; flex-direction: column; gap: 10px; }
     #hud .droite { position: absolute; right: clamp(14px, 2.4vw, 34px); top: clamp(12px, 2.2vw, 28px); display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
     #hud.paisible #vies, #hud.paisible #sursis { display: none; }
+    #hud .gauche, #hud .droite, #grace { filter: drop-shadow(0 0 5px rgba(246, 236, 214, .9)); }
 
-    /* vies : gouttes d'or */
     #vies { display: flex; gap: 11px; padding: 3px 0 0 3px; }
     .vie {
-      width: 20px; height: 20px; box-sizing: border-box;
-      border-radius: 0 50% 50% 50%; transform: rotate(45deg);
-      border: 1.5px solid rgba(246, 234, 210, .6);
-      transition: background .4s, box-shadow .4s, border-color .4s;
+      width: 20px; height: 20px; box-sizing: border-box; border-radius: 0 50% 50% 50%; transform: rotate(45deg);
+      border: 1.5px solid rgba(42, 26, 14, .55); transition: background .4s, box-shadow .4s, border-color .4s;
     }
-    .vie.pleine { background: radial-gradient(circle at 62% 62%, #fff3cf, #ffc24a 55%, #b9741a); border-color: #ffe2a0; box-shadow: 0 0 14px rgba(255, 190, 80, .8); }
-    /* sursis : les lumières qui rapprochent d'une vie */
-    #sursis { width: 118px; height: 3px; border-radius: 2px; background: rgba(246, 234, 210, .22); overflow: hidden; }
-    #sursis::after { content: ''; display: block; height: 100%; width: var(--p, 0%); background: linear-gradient(90deg, #ffc24a, #fff0c8); transition: width .3s; }
+    .vie.pleine { background: radial-gradient(circle at 62% 62%, #fff3cf, #f2ae2e 55%, #a8640f); border-color: #7a4a0c; box-shadow: 0 0 12px rgba(240, 170, 50, .7); }
+    #sursis { width: 118px; height: 3px; border-radius: 2px; background: rgba(42, 26, 14, .2); overflow: hidden; }
+    #sursis::after { content: ''; display: block; height: 100%; width: var(--p, 0%); background: linear-gradient(90deg, #c8891e, #f2c14e); transition: width .3s; }
 
-    /* coups d'aile : plumes */
-    #ailes { display: flex; gap: 7px; }
-    .aile {
-      width: 28px; height: 12px; border-radius: 1px 100% 1px 100%;
-      background: linear-gradient(90deg, #fff0c8 var(--p, 0%), rgba(246, 234, 210, .2) var(--p, 0%));
-      outline: 1px solid rgba(246, 234, 210, .45); outline-offset: -1px;
-      transform: skewX(-18deg); transition: box-shadow .4s;
-    }
-    .aile.pleine { background: linear-gradient(90deg, #fff6dd, #ffd27a); box-shadow: 0 0 12px rgba(255, 214, 130, .75); }
-
-    #score { font: 300 clamp(1.3rem, 2.6vw, 2rem)/1 var(--serif); letter-spacing: .1em; font-variant-numeric: tabular-nums; }
-    #score small { font: italic 400 .6em/1 var(--serif); margin-left: .5em; color: var(--or); opacity: 0; transition: opacity .3s; }
+    #score { font: 400 clamp(1.3rem, 2.6vw, 2rem)/1 var(--serif); letter-spacing: .1em; font-variant-numeric: tabular-nums; }
+    #score small { font: italic 500 .6em/1 var(--serif); margin-left: .5em; color: #a5761c; opacity: 0; transition: opacity .3s; }
     #score.double small { opacity: 1; }
-    #score.double { color: var(--or); text-shadow: 0 0 18px rgba(255, 200, 100, .8); }
+    #score.double { color: #a5761c; }
 
-    /* défis du tableau : trois médaillons */
     #defis { display: flex; gap: 9px; }
     .defi {
       width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center;
-      background: conic-gradient(var(--or) var(--p, 0%), rgba(246, 234, 210, .22) var(--p, 0%));
+      background: conic-gradient(#b9801c var(--p, 0%), rgba(42, 26, 14, .18) var(--p, 0%));
       -webkit-mask: radial-gradient(circle, #000 0 54%, transparent 55% 62%, #000 63%);
               mask: radial-gradient(circle, #000 0 54%, transparent 55% 62%, #000 63%);
     }
-    .defi svg { width: 19px; height: 19px; fill: none; stroke: var(--ivoire); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; opacity: .92; }
-    .defi.fait svg { stroke: #3a2408; opacity: 1; }
-    .defi.fait { background: radial-gradient(circle, #fff0c8, #ffc24a); -webkit-mask: none; mask: none; box-shadow: 0 0 16px rgba(255, 200, 100, .8); }
+    .defi svg { width: 19px; height: 19px; fill: none; stroke: var(--sepia); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+    .defi.fait { background: radial-gradient(circle, #fff0c8, #f2b63a); -webkit-mask: none; mask: none; box-shadow: 0 0 14px rgba(240, 180, 60, .8); }
+    .defi.fait svg { opacity: 1; }
 
-    /* état de grâce : filet d'or en haut de la toile */
-    #grace { position: absolute; left: 50%; top: clamp(14px, 2.4vw, 30px); transform: translateX(-50%); width: min(30vw, 300px); height: 2px; background: rgba(246, 234, 210, .2); border-radius: 2px; }
-    #grace::after { content: ''; position: absolute; left: 50%; top: 0; height: 100%; width: var(--p, 0%); transform: translateX(-50%); background: linear-gradient(90deg, transparent, #ffd27a, #fff6dd, #ffd27a, transparent); transition: width .25s; }
-    #grace.active { height: 3px; }
-    #grace.active::after { box-shadow: 0 0 18px 3px rgba(255, 210, 120, .9); }
+    /* inspiration : un filet d'or en haut du rouleau */
+    #grace { position: absolute; left: 50%; top: clamp(14px, 2.4vw, 30px); transform: translateX(-50%); width: min(30vw, 300px); height: 2px; background: rgba(42, 26, 14, .18); border-radius: 2px; }
+    #grace::after { content: ''; position: absolute; left: 50%; top: 0; height: 100%; width: var(--p, 0%); transform: translateX(-50%); background: linear-gradient(90deg, transparent, #c8891e, #f2c14e, #c8891e, transparent); transition: width .25s; }
+    #grace.active { height: 4px; }
+    #grace.active::after { box-shadow: 0 0 16px 3px rgba(240, 180, 60, .9); }
 
-    .pop { animation: pop .55s cubic-bezier(.2, 1.6, .4, 1); }
-    @keyframes pop { 0% { transform: scale(1); } 35% { transform: scale(1.45); } 100% { transform: scale(1); } }
+    /* les trois encres */
+    #encres {
+      position: absolute; left: 50%; bottom: clamp(12px, 2.6vh, 26px); transform: translateX(-50%);
+      display: flex; gap: 16px; align-items: flex-end; pointer-events: auto;
+      padding: 8px 16px; border-radius: 999px; background: rgba(246, 236, 214, .78); box-shadow: 0 6px 24px rgba(20, 10, 4, .28);
+    }
+    .pot {
+      position: relative; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+      background: conic-gradient(var(--c) var(--p, 100%), rgba(42, 26, 14, .14) var(--p, 100%));
+      transition: transform .25s cubic-bezier(.2, 1.6, .4, 1), box-shadow .25s, opacity .25s;
+      opacity: .72;
+    }
+    .pot::before { content: ''; position: absolute; inset: 5px; border-radius: 50%; background: #f1e7d0; }
+    .pot::after { content: ''; position: absolute; inset: 10px; border-radius: 50%; background: var(--c); }
+    .pot span { position: absolute; left: 50%; top: -15px; transform: translateX(-50%); font: 500 .72rem/1 var(--serif); letter-spacing: .1em; color: var(--sepia); opacity: .55; }
+    .pot.active { transform: scale(1.28); opacity: 1; box-shadow: 0 0 0 2px #f1e7d0, 0 0 0 3.5px var(--c), 0 4px 14px rgba(20, 10, 4, .35); }
+    .pot.vide::after { opacity: .25; }
+    #encres.or .pot { --c: #e2a425 !important; }
+
+    /* annonce d'un geste réussi */
+    #figure {
+      position: fixed; left: 50%; top: 17%; transform: translate(-50%, 0) scale(.9);
+      font: italic 500 clamp(1.5rem, 3.6vw, 2.8rem)/1.1 var(--serif); letter-spacing: .05em; text-align: center; white-space: nowrap;
+      color: #8a5d0e; text-shadow: 0 0 14px rgba(246, 236, 214, 1), 0 0 4px rgba(246, 236, 214, 1);
+      pointer-events: none; opacity: 0; transition: opacity .5s ease, transform .5s ease;
+    }
+    #figure small { display: block; margin-top: .3em; font: 400 .5em/1 var(--serif); letter-spacing: .18em; color: var(--sepia); }
+    #figure.visible { opacity: 1; transform: translate(-50%, 0) scale(1); transition: opacity .1s ease, transform .3s cubic-bezier(.2, 1.6, .4, 1); }
+
+    /* notes de marge, au crayon */
+    #notes { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+    .note {
+      position: absolute; left: 0; top: 0; max-width: 17em; padding-left: .7em;
+      font: italic 400 clamp(.95rem, 1.5vw, 1.15rem)/1.25 var(--serif); letter-spacing: .03em; color: rgba(60, 52, 48, .86);
+      border-left: 1.5px solid rgba(60, 52, 48, .45);
+      text-shadow: 0 0 6px rgba(246, 236, 214, .95);
+      animation: paraitre .8s ease both;
+    }
+
+    /* le pinceau du joueur */
+    #pinceau {
+      position: fixed; left: 0; top: 0; width: 0; height: 0; pointer-events: none; display: none; --c: var(--encre);
+    }
+    body.en-jeu #pinceau { display: block; }
+    #pinceau::before {
+      content: ''; position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; box-sizing: border-box; border-radius: 50%;
+      border: 2px solid var(--c); box-shadow: 0 0 0 1.5px rgba(246, 236, 214, .9), inset 0 0 0 1.5px rgba(246, 236, 214, .9);
+      transition: transform .15s ease;
+    }
+    #pinceau::after { content: ''; position: absolute; left: -3px; top: -3px; width: 6px; height: 6px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 1px rgba(246, 236, 214, .9); }
+    #pinceau.trace::before { transform: scale(.55); }
+    #pinceau[data-encre="1"] { --c: var(--vermillon); }
+    #pinceau[data-encre="2"] { --c: var(--outremer); }
+    #pinceau.or { --c: #d99a1c; }
 
     /* ------------------------------- cartel ------------------------------- */
     #cartel {
       position: fixed; left: clamp(18px, 4vw, 64px); bottom: clamp(18px, 5vh, 56px);
       display: grid; grid-template-columns: auto 1fr; column-gap: .9em; align-items: baseline;
       padding: .9em 1.5em 1em 1.2em; max-width: min(80vw, 34em);
-      color: var(--sepia); background: rgba(246, 236, 214, .92);
+      color: var(--sepia); background: rgba(246, 236, 214, .94);
       border-left: 3px solid #c8962e; box-shadow: 0 10px 40px rgba(10, 5, 2, .4);
       pointer-events: none; opacity: 0; transform: translateY(12px);
       transition: opacity .9s ease, transform .9s ease;
@@ -150,40 +189,52 @@
     #cartel .titre { font: italic 400 1.5rem/1.15 var(--serif); }
     #cartel .tech { font: 400 .78rem/1.3 var(--serif); letter-spacing: .16em; text-transform: uppercase; opacity: .7; }
 
-    /* ----------------------------- fin de partie -------------------------- */
+    /* ------------------- fin : le rouleau peint se déroule ---------------- */
     #fin {
-      position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-      gap: clamp(1.2rem, 3.6vh, 2.4rem); color: var(--sepia);
-      opacity: 0; visibility: hidden; transition: opacity 1.2s ease, visibility 0s linear 1.2s;
+      position: fixed; left: 50%; bottom: clamp(14px, 3.4vh, 34px); transform: translate(-50%, 16px);
+      display: grid; grid-template-columns: auto auto auto; align-items: center; column-gap: clamp(1.2rem, 3vw, 2.6rem);
+      padding: 1.1em 1.8em 1.2em; max-width: 94vw; box-sizing: border-box;
+      color: var(--sepia); background: rgba(246, 236, 214, .95); box-shadow: 0 14px 50px rgba(10, 5, 2, .5);
+      border-top: 3px solid #c8962e;
+      opacity: 0; visibility: hidden; transition: opacity 1.2s ease, transform 1.2s ease, visibility 0s linear 1.2s;
     }
-    #fin.visible { opacity: 1; visibility: visible; transition: opacity 1.2s ease; }
-    #fin h2 { margin: 0; font: italic 300 clamp(2rem, 6vw, 4.4rem)/1 var(--serif); letter-spacing: .04em; }
-    #fin .dernier { margin: -.6em 0 0; font: italic 400 clamp(1rem, 2vw, 1.3rem)/1.2 var(--serif); opacity: .7; }
-    #fin dl { margin: 0; display: grid; grid-template-columns: auto auto; column-gap: 2.2em; row-gap: .5em; font-size: clamp(1rem, 2vw, 1.3rem); }
-    #fin dt { text-align: right; letter-spacing: .16em; text-transform: uppercase; font-size: .68em; align-self: center; opacity: .65; }
-    #fin dd { margin: 0; font-variant-numeric: tabular-nums; }
-    #fin .total { font: 300 clamp(2.2rem, 6vw, 4rem)/1 var(--serif); color: #a5761c; letter-spacing: .06em; }
-    #fin .record { margin: -.8em 0 0; font: italic 400 1rem/1 var(--serif); letter-spacing: .1em; opacity: .7; }
-    #fin .choix { display: flex; gap: 1.2rem; flex-wrap: wrap; justify-content: center; }
+    #fin.visible { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition: opacity 1.2s ease .6s, transform 1.2s ease .6s; }
+    #fin h2 { margin: 0; font: italic 400 clamp(1.4rem, 2.8vw, 2.2rem)/1.05 var(--serif); }
+    #fin .dernier { margin: .35em 0 0; font: italic 400 .95rem/1.2 var(--serif); opacity: .7; max-width: 17em; }
+    #fin .total { font: 300 clamp(2rem, 4.4vw, 3.2rem)/1 var(--serif); color: #a5761c; letter-spacing: .05em; font-variant-numeric: tabular-nums; }
+    #fin .record { margin: .2em 0 0; font: italic 400 .9rem/1 var(--serif); letter-spacing: .08em; opacity: .7; }
+    #fin dl { margin: 0; display: grid; grid-template-columns: auto auto; column-gap: 1em; row-gap: .25em; font-size: 1rem; }
+    #fin dt { text-align: right; letter-spacing: .14em; text-transform: uppercase; font-size: .66em; align-self: center; opacity: .62; }
+    #fin dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #fin .choix { grid-column: 1 / -1; display: flex; gap: .9rem; flex-wrap: wrap; justify-content: center; margin-top: 1em; }
     #fin button {
-      font: italic 400 clamp(1.05rem, 2vw, 1.3rem)/1 var(--serif); letter-spacing: .14em; color: var(--sepia);
-      padding: .9em 2.4em .95em; background: rgba(42, 26, 14, .05);
+      font: italic 400 1.08rem/1 var(--serif); letter-spacing: .12em; color: var(--sepia);
+      padding: .75em 1.9em .8em; background: rgba(42, 26, 14, .05);
       border: 1px solid rgba(42, 26, 14, .5); border-radius: 999px; cursor: pointer;
-      transition: background .4s, color .4s, border-color .4s, letter-spacing .4s;
+      transition: background .4s, color .4s, letter-spacing .4s;
     }
-    #fin button:hover, #fin button:focus-visible { outline: none; background: var(--sepia); color: var(--ivoire); letter-spacing: .18em; }
+    #fin button:hover, #fin button:focus-visible { outline: none; background: var(--sepia); color: var(--ivoire); letter-spacing: .16em; }
+    /* le sceau du peintre */
+    #fin .sceau {
+      position: absolute; right: -16px; top: -26px; width: 54px; height: 54px; display: grid; place-items: center;
+      font: 500 1.05rem/1 var(--serif); letter-spacing: .06em; color: #f6ead2; background: var(--vermillon);
+      border-radius: 7px; transform: rotate(-9deg) scale(1.6); opacity: 0; box-shadow: inset 0 0 0 2px rgba(246, 234, 210, .55);
+    }
+    #fin.visible .sceau { animation: sceller .5s 1.9s cubic-bezier(.2, 1.4, .4, 1) both; }
+    @keyframes sceller { from { opacity: 0; transform: rotate(-9deg) scale(1.7); } to { opacity: .92; transform: rotate(-9deg) scale(1); } }
 
-    /* voile de toile vierge pour les transitions */
     #voile { position: fixed; inset: 0; background: #ede6d6; opacity: 0; pointer-events: none; transition: opacity .45s ease; }
     #voile.on { opacity: 1; }
 
+    .pop { animation: pop .55s cubic-bezier(.2, 1.6, .4, 1); }
+    @keyframes pop { 0% { scale: 1; } 35% { scale: 1.4; } 100% { scale: 1; } }
+    @keyframes paraitre { from { opacity: 0; } to { opacity: 1; } }
     @keyframes eclore {
       from { opacity: 0; transform: translateY(14px); filter: blur(8px); }
       to   { opacity: 1; transform: none; filter: blur(0); }
     }
-    @media (prefers-reduced-motion: reduce) {
-      h1, .modes, .aide, .pop { animation: none; }
-    }
+    @media (max-width: 760px) { #fin { grid-template-columns: 1fr; row-gap: .8em; text-align: center; } #fin dl { justify-content: center; } }
+    @media (prefers-reduced-motion: reduce) { h1, .devise, .modes, .aide, .pop { animation: none; } }
   </style>
   <script type="importmap">
     {
@@ -199,60 +250,75 @@
 
   <!-- pictogrammes des défis -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <symbol id="i-goutte" viewBox="0 0 24 24"><path d="M12 3c4 5 6.5 8.2 6.5 11.5a6.5 6.5 0 0 1-13 0C5.500 11.2 8 8 12 3z"/></symbol>
+    <symbol id="i-goutte" viewBox="0 0 24 24"><path d="M4 7c3 6 6 9 9 9s5-2 7-6"/><path d="M16 5l4 5-6 1"/></symbol>
     <symbol id="i-etoile" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M6.500 6.500l11 11M17.500 6.500l-11 11"/></symbol>
-    <symbol id="i-aile" viewBox="0 0 24 24"><path d="M3 17c6 0 12-3 18-11-1 7-4 12-10 13M7 16c3-1 6-3 9-6"/></symbol>
-    <symbol id="i-ruban" viewBox="0 0 24 24"><path d="M2 15c4-8 7-8 10 0s6 8 10-3"/></symbol>
-    <symbol id="i-spirale" viewBox="0 0 24 24"><path d="M12 12a2 2 0 1 1 2 2 4 4 0 1 1-4-4 6 6 0 1 1 6 6 8 8 0 0 1-8-8"/></symbol>
+    <symbol id="i-pinceau" viewBox="0 0 24 24"><path d="M20 4L9 15"/><path d="M9 15c-2.500-.500-4.500 1-4.500 3.500 0 1-.500 1.500-1.500 2 3 .500 7 0 8-3.500z"/></symbol>
   </svg>
+
+  <div id="notes"></div>
 
   <div id="hud" aria-hidden="true">
     <div class="gauche">
       <div id="vies"></div>
       <div id="sursis"></div>
-      <div id="ailes"></div>
     </div>
     <div id="grace"></div>
     <div class="droite">
       <div id="score">0<small>× 2</small></div>
       <div id="defis"></div>
     </div>
+    <div id="encres">
+      <button class="pot" type="button" style="--c: var(--encre)" title="Encre : il glisse"><span>1</span></button>
+      <button class="pot" type="button" style="--c: var(--vermillon)" title="Vermillon : il s’élance"><span>2</span></button>
+      <button class="pot" type="button" style="--c: var(--outremer)" title="Outremer : il rebondit"><span>3</span></button>
+    </div>
   </div>
+
+  <div id="figure" aria-live="polite"></div>
 
   <div id="cartel" aria-live="polite">
     <span class="num"></span><span class="titre"></span><span class="tech"></span>
   </div>
 
   <div id="fin">
-    <h2>La toile s’efface</h2>
-    <p class="dernier" id="fin-dernier"></p>
-    <div class="total" id="fin-score"></div>
-    <p class="record" id="fin-record"></p>
+    <span class="sceau">A·O</span>
+    <div>
+      <h2 id="fin-titre">Ton rouleau</h2>
+      <p class="dernier" id="fin-dernier"></p>
+    </div>
+    <div>
+      <div class="total" id="fin-score"></div>
+      <p class="record" id="fin-record"></p>
+    </div>
     <dl>
       <dt>Voyage</dt><dd id="fin-toiles"></dd>
-      <dt>Distance</dt><dd id="fin-distance"></dd>
+      <dt>Peint en</dt><dd id="fin-traits"></dd>
+      <dt>Réceptions</dt><dd id="fin-receptions"></dd>
       <dt>Lumières</dt><dd id="fin-lumieres"></dd>
-      <dt>Plongeons parfaits</dt><dd id="fin-parfaits"></dd>
     </dl>
     <div class="choix">
       <button id="repeindre" type="button">Repeindre</button>
+      <button id="garder" type="button">Garder l’image</button>
       <button id="menu" type="button">Menu</button>
     </div>
   </div>
 
   <div id="accueil">
     <h1><span class="atelier">Atelier</span><span class="onirique">Onirique</span></h1>
+    <p class="devise">Tu ne pilotes pas l’esprit.<br><b>Tu peins le chemin sous ses pas.</b></p>
     <div class="modes">
-      <button class="mode" id="paisible" type="button" autofocus>Voyage paisible<small>sans danger</small></button>
-      <button class="mode" id="survie" type="button">Survie<small>trois vies · le Blanc te suit</small></button>
+      <button class="mode" id="paisible" type="button" autofocus>Peindre librement<small>sans danger</small></button>
+      <button class="mode" id="survie" type="button">Survie<small>trois vies · le Blanc efface derrière toi</small></button>
     </div>
-    <p class="aide">
-      <b>Maintenir</b> espace ou clic pour plonger · <b>relâcher</b> pour s’envoler<br>
-      <b>Appui bref</b> en vol : coup d’aile, nourri par les lumières
-    </p>
+    <dl class="aide">
+      <dt>Clic maintenu</dt><dd>tracer un trait : l’esprit glisse dessus</dd>
+      <dt>Clic droit · 1 2 3</dt><dd><i class="e" style="background:#1b1617"></i>glisser <i class="e" style="background:#db3317;margin-left:.6em"></i>s’élancer <i class="e" style="background:#1a38ad;margin-left:.6em"></i>rebondir</dd>
+      <dt>Trait refermé</dt><dd>cueillir les lumières, effacer les taches</dd>
+    </dl>
   </div>
 
   <div id="voile"></div>
+  <div id="pinceau"></div>
   <script type="module" src="./main.js"></script>
 </body>
 </html>

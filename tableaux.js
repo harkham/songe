@@ -1,18 +1,18 @@
-// tableaux.js — Le voyage : une suite d'hommages à des peintres, traversés sans jamais revenir
-// en arrière. Chaque tableau définit son décor (style de shader), sa houle, ses pigments,
-// son atmosphère et sa couleur harmonique. Au-delà des toiles composées à la main, des
-// « drippings » uniques sont engendrés à l'infini à partir de leur numéro.
+// tableaux.js — Le rouleau : une suite d'hommages à des peintres, traversés sans jamais revenir
+// en arrière. Chaque tableau définit sa peinture (style de shader), ses pigments, son
+// atmosphère, sa règle de jeu et sa couleur harmonique.
 
-export const TABLEAU_LEN = 1200;      // distance d'un tableau
+export const TABLEAU_LEN = 960;       // longueur d'un tableau sur le rouleau
+export const TABLEAU_COUNT = 12;      // le rouleau a une fin : onze hommages composés, puis un dripping
 
 // Règles de jeu (champ « regles ») : chaque peintre change la façon de jouer.
-//   pad       : fleurs-trampolines posées sur la vague
+//   pad       : fleurs flottantes qui renvoient vers le haut
 //   bumper    : formes flottantes sur lesquelles on rebondit (up : toujours vers le haut)
 //   swirl     : tourbillons qui aspirent puis projettent
 //   shaft     : colonnes d'air ascendant
 //   boost     : flèches qui relancent dans leur direction
-//   blot      : taches d'encre à éviter
-//   catapulte : les crêtes projettent plus haut
+//   blot      : taches d'encre à éviter (ou à cerner d'un trait pour les effacer)
+//   vague     : grandes vagues déjà peintes, à surfer
 
 // Identifiants de style, partagés avec les shaders
 export const STYLE = {
@@ -74,7 +74,7 @@ const COMPOSES = [
   },
   {
     titre: 'La grande vague', peintre: 'Katsushika Hokusai', technique: 'estampe ukiyo-e', style: STYLE.HOKUSAI,
-    regles: [{ t: 'catapulte' }],
+    regles: [{ t: 'vague' }],
     waves: [5.4, 2.7, 0.8, 0.18],
     palette: [[0.96, 0.93, 0.85], [0.20, 0.34, 0.60], [0.75, 0.82, 0.84], [0.10, 0.18, 0.40]],
     shock: [0.97, 0.95, 0.88],

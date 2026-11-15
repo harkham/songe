@@ -453,7 +453,7 @@ export class AudioEngine {
 
   /* ------------------------------ mise à jour ---------------------------- */
 
-  // s : { altitude, speed, vy, ground, hold, music, fever, danger, blanc }
+  // s : { altitude, speed, vy, ground, hold, draw, music, fever, danger, blanc }
   update(dt, s) {
     this.pulse *= Math.exp(-dt * 5);
     if (!this.ctx) return;
@@ -473,7 +473,8 @@ export class AudioEngine {
     this.windPan.pan.setTargetAtTime(clamp(s.vy / 60, -0.5, 0.5), now, 0.3);
 
     // pinceau sur la toile : grain irrégulier quand on glisse
-    const grain = s.ground ? (0.035 + 0.11 * sp) * (0.55 + 0.9 * Math.random()) : 0;
+    // … et quand le joueur trace : le geste s'entend
+    const grain = ((s.ground ? 0.035 + 0.11 * sp : 0) + (s.draw || 0) * 0.16) * (0.55 + 0.9 * Math.random());
     this.brushGain.gain.setTargetAtTime(grain, now, 0.03);
     this.brushFilter.frequency.setTargetAtTime(3800 + 3500 * sp, now, 0.1);
 
