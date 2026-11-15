@@ -1291,6 +1291,8 @@ uniform float uHurt;          // blessure : la couleur se retire
 uniform float uDanger;        // dernière vie : le bord saigne
 uniform float uGrace;         // état de grâce : tout vire à l'or
 uniform vec2  uBlanc;         // (x écran du front de toile vierge, actif)
+uniform float uBlancNear;     // 3D : le Blanc approche par derrière (0..1)
+uniform float uRush;          // 3D : flou de vitesse (0..1)
 uniform vec4  uShock[4];      // (centre uv, rayon, force)
 uniform vec3  uShockCol[4];
 varying vec2 vUv;
@@ -1324,6 +1326,14 @@ void main(){
   col.g = texture2D(tDiffuse, uv).g;
   col.b = texture2D(tDiffuse, uv - o).b;
 
+  // --- flou de vitesse : les bords de l'image filent vers le centre
+  if(uRush > 0.001){
+    float k = uRush*dot(cc,cc)*0.035;
+    vec3 acc = col;
+    for(int i=1;i<=4;i++) acc += texture2D(tDiffuse, uv - cc*k*float(i)).rgb;
+    col = mix(col, acc/5.0, 0.7);
+  }
+
   col = col*(1.0 - pig.a*0.72) + pig.rgb*0.72;
   col += vec3(1.0,0.80,0.45)*uFlash*0.10;
 
@@ -1356,6 +1366,12 @@ void main(){
     col = mix(col, paper, max(smoothstep(0.02,-0.03,dx), drips*0.85));
   }
 
+  // --- en 3D, le Blanc arrive par derrière : il mange les bords de l'image
+  if(uBlancNear > 0.001){
+    float e = length((vUv - 0.5)*vec2(1.0,1.15)) + 0.10*snoise(vUv*4.0 + uTime*0.3) + 0.04*snoise(vUv*13.0 - uTime*0.5);
+    col = mix(col, vec3(0.93,0.90,0.83), smoothstep(0.98 - 0.72*uBlancNear, 1.08 - 0.55*uBlancNear, e));
+  }
+
   // --- grain de toile : trame tissée + dent du papier + grain vivant
   vec2 px = gl_FragCoord.xy/uPixelRatio;
   float weave = sin(px.x*2.1)*sin(px.y*2.1);
@@ -1368,3 +1384,12 @@ void main(){
   gl_FragColor = vec4(col, 1.0);
 }
 `;
+
+/* -------------------------------------------------------------------------- */
+/*  Bibliothèques pour la version 3D : les mêmes peintres, sans les main() 2D  */
+/* -------------------------------------------------------------------------- */
+
+const lib = (src) => src.slice(0, src.lastIndexOf('\nvoid main(){'));
+export const SKY_LIB = lib(SKY_FRAG);          // ciels des douze peintres
+export const TERRAIN_LIB = lib(TERRAIN_FRAG);  // matières des douze peintres
+export { UNIFORMS, NOISE };

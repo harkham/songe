@@ -1,13 +1,14 @@
-// world.js — Le monde et ses règles : vagues de peinture, rubans suspendus, physique de
-// glisse, objets propres à chaque peintre, survie (vies, le Blanc), coup d'aile, état de
-// grâce, score et défis. Tout est rendu relativement à la caméra (origine flottante).
+// world.js — La descente en 3D : un relief peint infini que l'on dévale comme en snowboard.
+// Relief et décor engendrés par tronçons, physique de glisse (carving, sauts, figures, rails),
+// cadres-portails entre les tableaux, règles de survie (vies, le Blanc), score et défis.
+// Tout est rendu relativement à une origine flottante pour rester net sur des kilomètres.
 
 import * as THREE from 'three';
+import { TRAIL_VERT, TRAIL_FRAG, FRAME_FRAG } from './shaders.js';
 import {
-  SKY_VERT, SKY_FRAG, TERRAIN_VERT, TERRAIN_FRAG, OCCLUDER_VERT, OCCLUDER_FRAG,
-  RIBBON_VERT, RIBBON_FRAG, FRAME_VERT, FRAME_FRAG, SPIRIT_VERT, SPIRIT_FRAG,
-  TRAIL_VERT, TRAIL_FRAG, PARTICLE_VERT, PARTICLE_FRAG,
-} from './shaders.js';
+  SKY3D_VERT, SKY3D_FRAG, TERRAIN3D_VERT, TERRAIN3D_FRAG, PROP_VERT, PROP_FRAG,
+  RAIL_VERT, RAIL_FRAG, FRAME3D_VERT, RIDER_VERT, RIDER_FRAG, POINTS_VERT, POINTS_FRAG,
+} from './shaders3d.js';
 import { TABLEAU_LEN, tableau, tableauIndex } from './tableaux.js';
 
 const TAU = Math.PI * 2;
@@ -16,110 +17,113 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const smoothstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
 const rand = (a, b) => a + Math.random() * (b - a);
+const angDiff = (a, b) => { let d = (a - b) % TAU; if (d > Math.PI) d -= TAU; if (d < -Math.PI) d += TAU; return d; };
 
 const GOLD = [1.0, 0.78, 0.32];
 const INK = [0.07, 0.04, 0.08];
 
 /* -------------------------------------------------------------------------- */
-/*  Vagues : somme de sinusoïdes dont les amplitudes dépendent du tableau      */
+/*  Le relief : une vallée qui serpente, des bosses, des tremplins             */
+/*  s = distance parcourue vers le bas (s = -z), u = écart à l'axe de la vallée */
 /* -------------------------------------------------------------------------- */
 
-const WAVE_K = [TAU / 61, TAU / 36.3, TAU / 21.7, TAU / 12.9];
-const WAVE_PH = [0.4, 1.7, 4.1, 2.6];
-const _amp = [0, 0, 0, 0];
+const SLOPE = 0.20;
+export const baseY = (s) => -(SLOPE * s + 14 * Math.sin(s * 0.0052) + 6 * Math.sin(s * 0.013 + 1.1));
+export const centerX = (s) => 46 * Math.sin(s * 0.0041) + 20 * Math.sin(s * 0.0107 + 2.0);
 
-// La houle passe en douceur d'un tableau au suivant, à l'approche du cadre
-function waveAmps(x) {
-  const b = Math.max(0, x) / TABLEAU_LEN;
-  const i = Math.floor(b);
-  const m = smoothstep(0.86, 1, b - i);
-  const A = tableau(i).waves;
-  if (m <= 0) return A;
-  const B = tableau(i + 1).waves;
-  for (let j = 0; j < 4; j++) _amp[j] = A[j] + (B[j] - A[j]) * m;
-  return _amp;
+function hash2(ix, iz) {
+  let n = Math.imul(ix | 0, 374761393) ^ Math.imul(iz | 0, 668265263);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
-export function terrainH(x) {
-  const a = waveAmps(x);
-  let h = 0;
-  for (let j = 0; j < 4; j++) h += a[j] * Math.sin(WAVE_K[j] * x + WAVE_PH[j]);
-  return h;
-}
-export function ampAt(x) {
-  const a = waveAmps(x);
-  return a[0] + a[1] + a[2] + a[3];
+function vnoise(x, z) {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  const fx = x - ix, fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
+  return lerp(lerp(hash2(ix, iz), hash2(ix + 1, iz), ux), lerp(hash2(ix, iz + 1), hash2(ix + 1, iz + 1), ux), uz);
 }
 
-/* -------------------------------------------------------------------------- */
-/*  Surfaces de glisse : la vague (infinie) et les rubans suspendus            */
-/* -------------------------------------------------------------------------- */
-
-const GROUND = { f: terrainH, x0: -Infinity, x1: Infinity, isGround: true };
-const EPS = 0.05;
-const surfSlope = (s, x) => (s.f(x + EPS) - s.f(x - EPS)) / (2 * EPS);
-const surfCurv = (s, x) => (s.f(x + EPS) - 2 * s.f(x) + s.f(x - EPS)) / (EPS * EPS);
-export const terrainSlope = (x) => surfSlope(GROUND, x);
-
-// Un ruban : coup de pinceau flottant, surface y = f(x) sur [x0, x1]
-function makeRibbon(rng, xs, y0, tier) {
-  const L = 46 + rng() * 40;
-  const type = (rng() * 3) | 0;
-  const r = { x0: xs, x1: xs + L, L, seed: rng(), th: 1.4 + rng() * 0.8, tier, type };
-  if (type === 0) {
-    // toboggan : longue descente puis lèvre de lancement
-    const D = 6 + rng() * 6, U = 3 + rng() * 3.5;
-    r.f = (x) => {
-      const t = (x - xs) / L;
-      const a = clamp(t / 0.7, 0, 1);
-      const lip = Math.max(0, (t - 0.7) / 0.3);
-      return y0 + D * 0.5 * Math.cos(Math.PI * a) + U * lip * lip;
-    };
-  } else if (type === 1) {
-    // vague suspendue
-    const A = 2 + rng() * 1.5, n = 1 + rng() * 0.6, ph = rng() * TAU;
-    r.f = (x) => { const t = (x - xs) / L; return y0 + A * Math.sin(TAU * n * t + ph) - 3 * t; };
-  } else {
-    // arche
-    const A = 4 + rng() * 3;
-    r.f = (x) => y0 + A * Math.sin(Math.PI * (x - xs) / L);
+// Tremplins : une rampe tous les KICK_P mètres, sur une ligne tirée au sort
+const KICK_P = 200;
+const kickCache = new Map();
+export function kickerInfo(k) {
+  let ki = kickCache.get(k);
+  if (!ki) {
+    ki = { on: k >= 1 && hash2(k, 7) > 0.2, u: (hash2(k, 19) - 0.5) * 40, H: 3.0 + 2.4 * hash2(k, 31), lip: (k + 0.975) * KICK_P };
+    kickCache.set(k, ki);
+    if (kickCache.size > 400) kickCache.delete(kickCache.keys().next().value);
   }
-  return r;
+  return ki;
+}
+function kickerY(s, u) {
+  const k = Math.floor(s / KICK_P);
+  const ki = kickerInfo(k);
+  if (!ki.on) return 0;
+  const t = s / KICK_P - k;
+  if (t < 0.84 || t > 0.992) return 0;
+  const ramp = smoothstep(0.84, 0.975, t) * (1 - smoothstep(0.975, 0.992, t));
+  return ki.H * ramp * smoothstep(11, 5.5, Math.abs(u - ki.u));
+}
+
+// La houle du relief suit le tableau traversé (Hokusai creuse, Monet apaise)
+function rollAmp(s) {
+  const b = Math.max(0, s) / TABLEAU_LEN;
+  const i = Math.floor(b);
+  const m = smoothstep(0.92, 1, b - i);
+  const a = tableau(i).waves[0];
+  return (m > 0 ? a + (tableau(i + 1).waves[0] - a) * m : a) / 2.4;
+}
+
+export function terrainY(x, z) {
+  const s = -z;
+  const u = x - centerX(s);
+  const a = Math.abs(u);
+  let y = baseY(s);
+  if (a > 38) {                                   // versants de la vallée : un demi-tube géant, très ouvert
+    const w = (a - 38) / 40;
+    y += w * w * 10;
+  }
+  y += rollAmp(s) * (1.6 * Math.sin(s * 0.05 + 0.6 * Math.sin(u * 0.03)) + 0.9 * Math.sin(s * 0.021 + u * 0.05));
+  y += 1.5 * (vnoise(x * 0.045, z * 0.045) - 0.5);
+  y += kickerY(s, u);
+  return y;
+}
+
+const _n = [0, 1, 0];
+function terrainNormal(x, z, out = _n) {
+  const e = 0.6;
+  const dx = terrainY(x + e, z) - terrainY(x - e, z);
+  const dz = terrainY(x, z + e) - terrainY(x, z - e);
+  const l = Math.hypot(dx, 2 * e, dz);
+  out[0] = -dx / l; out[1] = 2 * e / l; out[2] = -dz / l;
+  return out;
 }
 
 /* -------------------------------------------------------------------------- */
 /*  Constantes de jeu                                                          */
 /* -------------------------------------------------------------------------- */
 
-const G = 42;              // gravité
-const DIVE_AIR = 2.7;      // poids en plongeon aérien
-const DIVE_GROUND = 2.3;   // poids en plongeon sur une surface
-const LIGHT_GROUND = 0.62; // légèreté sur une surface, bouton relâché
-const GLIDE_UP = 0.56;     // portance en montée (ailes ouvertes)
-const GLIDE_DOWN = 0.47;   // portance en vol plané
-const MIN_S = 11, CRUISE = 15, RAIL = 27, MAX_S = 78;
-const STEP = 1 / 120;      // pas de simulation fixe
-const STRATO = 45;         // altitude des courants ascendants
-
-// Vitesse d'impact (normale à la surface) au-delà de laquelle le choc blesse. Un plongeon
-// court passe toujours ; un long piqué doit trouver une pente. Le seuil se resserre au fil
-// des tableaux : le premier pardonne, les derniers exigent.
-const hurtImpact = (tab) => Math.max(52, 62 - tab);
+const G = 26;               // gravité ressentie sur la pente
+const AIR_G = 23;           // gravité en vol
+const STEP = 1 / 120;
+const MAX_S = 62;
+const JUMP = 6.5, JUMP_CHARGE = 6.5;
+const SPIN = 5.6, FLIP = 6.0;         // vitesses de rotation des figures (rad/s)
 const START_LIVES = 3, MAX_LIVES = 4;
 const INVULN = 2.4;
-const MAX_WINGS = 3, WING_COST = 6;      // lumières par coup d'aile
-const GRACE_TIME = 6.5, GRACE_SPEED = 46;
-const BLANC_START = 70, BLANC_MAX = 95;  // retard initial et retard maximal du Blanc
+const MAX_WINGS = 3, WING_COST = 6;
+const GRACE_TIME = 7, GRACE_SPEED = 52;
+const BLANC_START = 110, BLANC_MAX = 170;
+const hurtImpact = (tab) => Math.max(25, 32 - tab * 0.5);
 
-const TERR_N = 360;        // colonnes de la bande de vague
-const TERR_MARGIN = 2.2;   // marge au-dessus de la surface (écume)
-const RIB_VIS = 16;        // rubans visibles simultanément
-const RIB_SEG = 36;
-const RIB_TOP = 0.2;       // marge d'anticrénelage au-dessus du ruban
-const TRAIL_MAX = 96;
-const MAX_PART = 1200;
-const MAX_ORBS = 300;
-const MAX_GADGETS = 64;
-const CHUNK = 120;         // un tableau = 10 tronçons
+const CH = 120;             // longueur d'un tronçon
+const CH_ROWS = 45, CH_COLS = 80;
+const HALF_W = 150;
+const AHEAD = 12, BEHIND = 1;
+const TRAIL_MAX = 56;
+const MAX_PART = 1600;
+const MAX_ORBS = 500;
+const MAX_PROPS = 700;
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -132,38 +136,20 @@ function mulberry32(seed) {
   };
 }
 
-function stripIndices(strips, seg) {
-  const idx = new Uint16Array(strips * seg * 6);
-  let k = 0;
-  for (let s = 0; s < strips; s++) {
-    const base = s * (seg + 1) * 2;
-    for (let i = 0; i < seg; i++) {
-      const a = base + i * 2, b = a + 1, c = a + 2, d = a + 3;
-      idx[k++] = a; idx[k++] = b; idx[k++] = c; idx[k++] = c; idx[k++] = b; idx[k++] = d;
-    }
-  }
-  return idx;
-}
-
 const PREMULTIPLIED = {
   transparent: true,
-  depthTest: false,
   depthWrite: false,
   blending: THREE.CustomBlending,
   blendSrc: THREE.OneFactor,
   blendDst: THREE.OneMinusSrcAlphaFactor,
 };
 
-// Trois défis par tableau : plongeons parfaits, lumières, et un troisième lié au lieu
+// Trois défis par tableau
 function makeDefis(i) {
-  const tab = tableau(i);
-  const usable = tab.regles.some((r) => r.t !== 'blot' && r.t !== 'catapulte');
-  const third = usable ? { type: 'regle', goal: 4 }
-    : (i % 2 === 0 ? { type: 'altitude', goal: 55 } : { type: 'rubans', goal: 3 });
   return [
-    { type: 'parfaits', goal: 3 + Math.min(3, Math.floor(i / 4)) },
-    { type: 'lumieres', goal: Math.min(60, 30 + i * 4) },
-    third,
+    { type: 'figures', goal: 2 + Math.min(3, Math.floor(i / 3)) },
+    { type: 'lumieres', goal: Math.min(70, 30 + i * 4) },
+    { type: 'rails', goal: 2 },
   ].map((d) => ({ ...d, val: 0, done: false }));
 }
 
@@ -173,379 +159,611 @@ function makeDefis(i) {
 
 export class World {
   constructor(scene) {
-    // uniformes partagés par tous les matériaux du monde
+    this.scene = scene;
+    this.origin = new THREE.Vector3();
+
+    // uniformes partagés (ceux des bibliothèques 2D + ceux du monde 3D)
     this.uniforms = {
-      uTime: { value: 0 },
-      uCamTex: { value: new THREE.Vector2() },
-      uHalfH: { value: 15 },
-      uBaseH: { value: 15 },
-      uAspect: { value: 1.6 },
-      uStyleA: { value: 0 },
-      uStyleB: { value: 4 },
-      uSeam: { value: 1e6 },
-      uSeamOn: { value: 0 },
-      uProgA: { value: 0 },
-      uSeedA: { value: 0 },
-      uSeedB: { value: 0 },
-      uGrace: { value: 0 },
-      uFever: { value: 0 },
-      uAlt: { value: 0 },
-      uBands: { value: new THREE.Vector3() },
-      uPulse: { value: 0 },
-      uPlayer: { value: new THREE.Vector2() },
-      uSpeed: { value: 0 },
-      uAmp: { value: 4 },
-      uRadiance: { value: 0 },
+      uTime: { value: 0 }, uCamTex: { value: new THREE.Vector2() },
+      uHalfH: { value: 15 }, uBaseH: { value: 15 }, uAspect: { value: 1.75 },
+      uStyleA: { value: 0 }, uStyleB: { value: 4 },
+      uSeam: { value: 1e6 }, uSeamOn: { value: 0 },
+      uProgA: { value: 0 }, uSeedA: { value: 0 }, uSeedB: { value: 0 },
+      uGrace: { value: 0 }, uFever: { value: 0 }, uAlt: { value: 0 },
+      uBands: { value: new THREE.Vector3() }, uPulse: { value: 0 },
+      uPlayer: { value: new THREE.Vector2() }, uSpeed: { value: 0 },
+      uAmp: { value: 4 }, uRadiance: { value: 0 },
+      // 3D
+      uOriginW: { value: new THREE.Vector3() },
+      uCam: { value: new THREE.Vector3() },
+      uPortal: { value: new THREE.Vector4() }, uPortalTop: { value: 0 },
+      uSeamZ: { value: -1e9 }, uSeamOn3: { value: 0 },
+      uBlancZ: { value: 1e9 }, uBlancOn: { value: 0 }, uBlancSky: { value: 0 },
+      uHazeA: { value: new THREE.Vector3(0.9, 0.8, 0.7) }, uHazeB: { value: new THREE.Vector3(0.9, 0.8, 0.7) },
+      uSun: { value: new THREE.Vector3(0.38, 0.72, -0.58).normalize() },
+      uRider: { value: new THREE.Vector3() },
+      uShock3: { value: new THREE.Vector4() }, uShockCol3: { value: new THREE.Vector3(1, 0.8, 0.3) },
     };
 
-    this.events = [];          // événements du pas en cours (y compris ceux émis par les entrées)
+    this.events = [];
     this._spare = [];
-    this.player = {};
-    this.view = {};
-
-    // sillage
-    this.trailX = new Float64Array(TRAIL_MAX);
-    this.trailY = new Float64Array(TRAIL_MAX);
-
-    // particules
-    this.pX = new Float64Array(MAX_PART);
-    this.pY = new Float64Array(MAX_PART);
-    this.pVX = new Float32Array(MAX_PART);
-    this.pVY = new Float32Array(MAX_PART);
-    this.pLife = new Float32Array(MAX_PART);
-    this.pMax = new Float32Array(MAX_PART);
-    this.pSize = new Float32Array(MAX_PART);
-    this.pCol = new Float32Array(MAX_PART * 4);
-    this.pKind = new Float32Array(MAX_PART);
-    this.pGrav = new Float32Array(MAX_PART);
-    this.pDrag = new Float32Array(MAX_PART);
-    this.pStretch = new Float32Array(MAX_PART);
-
-    // tronçons de monde générés : lucioles, rubans, objets
+    this.rider = {};
+    this.steer = 0;            // -1 gauche .. +1 droite
+    this.pitchIn = 0;          // saltos : -1 arrière .. +1 avant
     this.chunks = new Map();
-    this.ribbons = [];
-    this.gadgets = [];
 
-    this._buildSky(scene);
-    this._buildTerrain(scene);
-    this._buildRibbons(scene);
-    this._buildFrame(scene);
-    this._buildTrail(scene);
-    this._buildInstances(scene);
-    this._buildSpirit(scene);
+    // particules (positions absolues, en double précision)
+    this.pX = new Float64Array(MAX_PART); this.pY = new Float64Array(MAX_PART); this.pZ = new Float64Array(MAX_PART);
+    this.pV = new Float32Array(MAX_PART * 3);
+    this.pLife = new Float32Array(MAX_PART); this.pMax = new Float32Array(MAX_PART);
+    this.pSize = new Float32Array(MAX_PART); this.pCol = new Float32Array(MAX_PART * 4);
+    this.pKind = new Float32Array(MAX_PART); this.pGrav = new Float32Array(MAX_PART); this.pDrag = new Float32Array(MAX_PART);
+
+    this.trail = new Float64Array(TRAIL_MAX * 6);     // (x, y, z, côté x, côté y, côté z)
+
+    this._buildSky();
+    this._buildProps();
+    this._buildFrame();
+    this._buildTrail();
+    this._buildPoints();
+    this._buildRider();
+
+    this.terrainMat = new THREE.ShaderMaterial({
+      uniforms: this.uniforms, vertexShader: TERRAIN3D_VERT, fragmentShader: TERRAIN3D_FRAG,
+    });
+    this.railMat = new THREE.ShaderMaterial({
+      uniforms: this.uniforms, vertexShader: RAIL_VERT, fragmentShader: RAIL_FRAG, vertexColors: true, side: THREE.DoubleSide,
+    });
 
     this.autopilot = true;
     this.reset('paisible');
   }
 
-  // Nouvelle partie : retour au premier tableau
-  reset(mode) {
-    this.mode = mode;                 // 'paisible' | 'survie'
-    const y0 = terrainH(0);
-    Object.assign(this.player, { x: 0, y: y0, px: 0, py: y0, vx: CRUISE, vy: 0, s: CRUISE, surf: GROUND, air: 0 });
-    Object.assign(this.view, { x: 0, y: y0, cx: 0, cy: y0, vx: CRUISE, vy: 0, speed: CRUISE, angle: 0, ground: true, alt: 0 });
-    this.inputHold = false;
-    this.hold = false;
-    this.pressVy = 0;
-    this.pressAir = false;
-    this.acc = 0;
-    this.time = 0;
-    this.events.length = 0;
+  /* ------------------------------ nouvelle partie ------------------------ */
 
-    // survie
+  reset(mode) {
+    this.mode = mode;                       // 'paisible' | 'survie'
+    const z0 = -30, x0 = centerX(30);
+    Object.assign(this.rider, {
+      x: x0, y: terrainY(x0, z0), z: z0, vx: 0, vy: -2, vz: -14,
+      yaw: 0, pitch: 0, spin: 0, ground: true, rail: null, railT: 0, railV: 0, railDist: 0,
+      air: 0, tumble: 0, lean: 0, railCd: 0, propCd: 0,
+    });
+    this.hold = false; this.inputHold = false; this.charge = 0;
+    this.steer = 0; this.pitchIn = 0;
+    this.acc = 0; this.time = 0;
+    this.events.length = 0;
+    this.slip = 0;
+
     this.alive = true;
-    this.lives = START_LIVES;
-    this.maxLives = MAX_LIVES;
+    this.lives = START_LIVES; this.maxLives = MAX_LIVES;
     this.invuln = 0;
-    this.lifeLights = 0;
-    this.lifeGoal = 70;
-    this.blancX = -BLANC_START;
+    this.lifeLights = 0; this.lifeGoal = 70;
+    this.blancS = 30 - BLANC_START;
     this.blancOn = mode === 'survie';
 
-    // maîtrise
-    this.wings = 1;
-    this.wingLights = 0;
-    this.chain = 0;
-    this.graceMeter = 0;
-    this.grace = 0;
-    this.radiance = 0;
-    this.catapulte = false;
-
-    // voyage, score, défis
-    this.tabIndex = 0;
-    this.score = 0;
-    this.lastX = 0;
-    this.defis = makeDefis(0);
-    this.stats = { lights: 0, perfects: 0, bestChain: 0, maxAlt: 0 };
-
-    // état visuel lissé
-    this.angle = 0;
-    this.wing = 0;
-    this.dive = 0;
-    this.squash = 0;
+    this.wings = 1; this.wingLights = 0;
+    this.chain = 0; this.graceMeter = 0; this.grace = 0; this.radiance = 0;
     this.fever = 0;
-    this.altF = 0;
-    this.flapT = 0;
 
+    this.tabIndex = 0;
+    this.score = 0; this.lastS = 30;
+    this.defis = makeDefis(0);
+    this.stats = { lights: 0, figures: 0, bestFigure: 0, rails: 0, maxSpeed: 0 };
+
+    this.shock = { x: 0, z: 0, r: 0, a: 0 };
     this.trailN = 0;
-    this.pLife.fill(0);
-    this.pHead = 0;
-    this.emitAcc = 0;
-    this.moteAcc = 0;
-    this.sparkAcc = 0;
+    this.pLife.fill(0); this.pHead = 0;
+    this.emitAcc = 0; this.moteAcc = 0;
+    this.upN = [0, 1, 0];
+    this.riderGroup.visible = true;
+    this.aiJump = false;
 
+    for (const ch of this.chunks.values()) this._disposeChunk(ch);
     this.chunks.clear();
-    this.ribbons = [];
-    this.gadgets = [];
-    this.spirit.visible = true;
     this._updateChunks();
   }
 
   get playing() { return !this.autopilot && this.alive; }
   get vulnerable() { return this.mode === 'survie' && this.playing && this.invuln <= 0 && this.grace <= 0; }
+  get s() { return -this.rider.z; }
+  get speed() { const p = this.rider; return Math.hypot(p.vx, p.vy, p.vz); }
 
   /* ------------------------------ construction --------------------------- */
 
-  _buildSky(scene) {
-    this.skyMat = new THREE.ShaderMaterial({
-      uniforms: { ...this.uniforms, uCover: { value: 40 } },
-      vertexShader: SKY_VERT,
-      fragmentShader: SKY_FRAG,
-      depthTest: true,
-      depthWrite: false,
+  _buildSky() {
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.uniforms, vertexShader: SKY3D_VERT, fragmentShader: SKY3D_FRAG,
+      side: THREE.BackSide, depthWrite: false,
     });
-    const sky = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.skyMat);
+    const sky = new THREE.Mesh(new THREE.IcosahedronGeometry(1, 4), mat);
     sky.frustumCulled = false;
-    sky.renderOrder = -1;
-    scene.add(sky);
+    sky.renderOrder = -10;
+    this.scene.add(sky);
   }
 
-  _buildTerrain(scene) {
-    const n = TERR_N;
-    this.terrPos = new Float32Array(n * 2 * 3);
-    this.terrData = new Float32Array(n * 2 * 3);
-    this.terrH = new Float64Array(n + 2);
-    const geo = new THREE.BufferGeometry();
-    this.terrPosAttr = new THREE.BufferAttribute(this.terrPos, 3).setUsage(THREE.DynamicDrawUsage);
-    this.terrDataAttr = new THREE.BufferAttribute(this.terrData, 3).setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('position', this.terrPosAttr);
-    geo.setAttribute('aData', this.terrDataAttr);
-    geo.setIndex(new THREE.BufferAttribute(stripIndices(1, n - 1), 1));
-
-    // occulteur de profondeur : évite de peindre le ciel sous la vague
-    const occluder = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-      uniforms: { uMargin: { value: TERR_MARGIN } },
-      vertexShader: OCCLUDER_VERT,
-      fragmentShader: OCCLUDER_FRAG,
-      colorWrite: false,
-      depthTest: true,
-      depthWrite: true,
-      side: THREE.DoubleSide,
-    }));
-    occluder.frustumCulled = false;
-    occluder.renderOrder = -2;
-    scene.add(occluder);
-
-    const terrain = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-      uniforms: this.uniforms,
-      vertexShader: TERRAIN_VERT,
-      fragmentShader: TERRAIN_FRAG,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    }));
-    terrain.frustumCulled = false;
-    terrain.renderOrder = 0;
-    scene.add(terrain);
+  _buildProps() {
+    const mat = () => new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: PROP_VERT, fragmentShader: PROP_FRAG });
+    const cone = new THREE.ConeGeometry(1, 1, 9, 5); cone.translate(0, 0.5, 0);
+    const blob = new THREE.IcosahedronGeometry(1, 2);
+    const trunk = new THREE.CylinderGeometry(0.8, 1, 1, 7, 3); trunk.translate(0, 0.5, 0);
+    this.props = {};
+    for (const [name, geo] of [['cone', cone], ['blob', blob], ['trunk', trunk]]) {
+      const m = new THREE.InstancedMesh(geo, mat(), MAX_PROPS);
+      m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(MAX_PROPS * 3), 3);
+      m.count = 0;
+      m.frustumCulled = false;
+      this.scene.add(m);
+      this.props[name] = m;
+    }
+    this.propAnchor = new THREE.Vector3();
   }
 
-  _buildRibbons(scene) {
-    const verts = RIB_VIS * (RIB_SEG + 1) * 2;
-    this.rbPos = new Float32Array(verts * 3);
-    this.rbData = new Float32Array(verts * 4);
-    this.rbGeo = new THREE.BufferGeometry();
-    this.rbPosAttr = new THREE.BufferAttribute(this.rbPos, 3).setUsage(THREE.DynamicDrawUsage);
-    this.rbDataAttr = new THREE.BufferAttribute(this.rbData, 4).setUsage(THREE.DynamicDrawUsage);
-    this.rbGeo.setAttribute('position', this.rbPosAttr);
-    this.rbGeo.setAttribute('aRib', this.rbDataAttr);
-    this.rbGeo.setIndex(new THREE.BufferAttribute(stripIndices(RIB_VIS, RIB_SEG), 1));
-    this.rbGeo.setDrawRange(0, 0);
-    const mesh = new THREE.Mesh(this.rbGeo, new THREE.ShaderMaterial({
-      uniforms: this.uniforms,
-      vertexShader: RIBBON_VERT,
-      fragmentShader: RIBBON_FRAG,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    }));
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 1;
-    scene.add(mesh);
+  // Cadre doré monumental dressé en travers de la vallée
+  _buildFrame() {
+    const mat = (scale) => new THREE.ShaderMaterial({
+      uniforms: { ...this.uniforms, uvScale: { value: scale } }, vertexShader: FRAME3D_VERT, fragmentShader: FRAME_FRAG,
+    });
+    this.frame = new THREE.Group();
+    const W = 44, Ht = 62, T = 5;
+    const post = new THREE.BoxGeometry(T, Ht + 30, T);
+    const left = new THREE.Mesh(post, mat(26)); left.position.set(-W, Ht / 2 - 15, 0);
+    const right = new THREE.Mesh(post, mat(26)); right.position.set(W, Ht / 2 - 15, 0);
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(T, 2 * W + T, T), mat(28));
+    beam.rotation.z = Math.PI / 2; beam.position.set(0, Ht, 0);
+    this.frame.add(left, right, beam);
+    this.frameSize = { W: W - T / 2, top: Ht - T / 2 };
+    this.scene.add(this.frame);
   }
 
-  // Montant de cadre doré, dressé à la frontière entre deux tableaux
-  _buildFrame(scene) {
-    this.frame = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShaderMaterial({
-      uniforms: this.uniforms,
-      vertexShader: FRAME_VERT,
-      fragmentShader: FRAME_FRAG,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-    }));
-    this.frame.frustumCulled = false;
-    this.frame.renderOrder = 1.5;
-    scene.add(this.frame);
-  }
-
-  _buildTrail(scene) {
+  _buildTrail() {
     const n = TRAIL_MAX;
-    this.ribPos = new Float32Array(n * 2 * 3);
-    this.ribUV = new Float32Array(n * 2 * 2);
-    this.ribGeo = new THREE.BufferGeometry();
-    this.ribPosAttr = new THREE.BufferAttribute(this.ribPos, 3).setUsage(THREE.DynamicDrawUsage);
-    this.ribUVAttr = new THREE.BufferAttribute(this.ribUV, 2).setUsage(THREE.DynamicDrawUsage);
-    this.ribGeo.setAttribute('position', this.ribPosAttr);
-    this.ribGeo.setAttribute('aUV', this.ribUVAttr);
-    this.ribGeo.setIndex(new THREE.BufferAttribute(stripIndices(1, n - 1), 1));
-    this.ribGeo.setDrawRange(0, 0);
-    this.trailMesh = new THREE.Mesh(this.ribGeo, new THREE.ShaderMaterial({
-      uniforms: this.uniforms,
-      vertexShader: TRAIL_VERT,
-      fragmentShader: TRAIL_FRAG,
-      side: THREE.DoubleSide,
-      ...PREMULTIPLIED,
+    this.trPos = new Float32Array(n * 2 * 3);
+    this.trUV = new Float32Array(n * 2 * 2);
+    const idx = new Uint16Array((n - 1) * 6);
+    for (let i = 0; i < n - 1; i++) { const a = i * 2; idx.set([a, a + 1, a + 2, a + 2, a + 1, a + 3], i * 6); }
+    this.trGeo = new THREE.BufferGeometry();
+    this.trPosAttr = new THREE.BufferAttribute(this.trPos, 3).setUsage(THREE.DynamicDrawUsage);
+    this.trUVAttr = new THREE.BufferAttribute(this.trUV, 2).setUsage(THREE.DynamicDrawUsage);
+    this.trGeo.setAttribute('position', this.trPosAttr);
+    this.trGeo.setAttribute('aUV', this.trUVAttr);
+    this.trGeo.setIndex(new THREE.BufferAttribute(idx, 1));
+    this.trGeo.setDrawRange(0, 0);
+    this.trailMesh = new THREE.Mesh(this.trGeo, new THREE.ShaderMaterial({
+      uniforms: this.uniforms, vertexShader: TRAIL_VERT, fragmentShader: TRAIL_FRAG, side: THREE.DoubleSide, ...PREMULTIPLIED,
     }));
     this.trailMesh.frustumCulled = false;
-    this.trailMesh.renderOrder = 2;
-    scene.add(this.trailMesh);
+    this.trailMesh.renderOrder = 5;
+    this.scene.add(this.trailMesh);
   }
 
-  _buildInstances(scene) {
-    const cap = MAX_PART + MAX_ORBS + MAX_GADGETS;
-    const geo = new THREE.InstancedBufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([
-      -0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0,
-    ]), 3));
-    geo.setIndex([0, 1, 2, 0, 2, 3]);
-    this.iPos = new Float32Array(cap * 3);
-    this.iSize = new Float32Array(cap * 2);
-    this.iColor = new Float32Array(cap * 4);
-    this.iKind = new Float32Array(cap * 2);
-    this.iPosAttr = new THREE.InstancedBufferAttribute(this.iPos, 3).setUsage(THREE.DynamicDrawUsage);
-    this.iSizeAttr = new THREE.InstancedBufferAttribute(this.iSize, 2).setUsage(THREE.DynamicDrawUsage);
-    this.iColorAttr = new THREE.InstancedBufferAttribute(this.iColor, 4).setUsage(THREE.DynamicDrawUsage);
-    this.iKindAttr = new THREE.InstancedBufferAttribute(this.iKind, 2).setUsage(THREE.DynamicDrawUsage);
-    geo.setAttribute('iPos', this.iPosAttr);
-    geo.setAttribute('iSize', this.iSizeAttr);
-    geo.setAttribute('iColor', this.iColorAttr);
-    geo.setAttribute('iKind', this.iKindAttr);
-    geo.instanceCount = 0;
-    this.instGeo = geo;
-    const mesh = new THREE.Mesh(geo, new THREE.ShaderMaterial({
-      uniforms: { uTime: this.uniforms.uTime },
-      vertexShader: PARTICLE_VERT,
-      fragmentShader: PARTICLE_FRAG,
-      ...PREMULTIPLIED,
-    }));
-    mesh.frustumCulled = false;
-    mesh.renderOrder = 3;
-    scene.add(mesh);
-  }
-
-  _buildSpirit(scene) {
-    this.spiritUniforms = {
-      ...this.uniforms,
-      uWing: { value: 0 },
-      uDive: { value: 0 },
-      uSquash: { value: 0 },
-      uGhost: { value: 0 },
+  _buildPoints() {
+    const make = (cap) => {
+      const geo = new THREE.BufferGeometry();
+      const pos = new Float32Array(cap * 3), col = new Float32Array(cap * 4), size = new Float32Array(cap * 2);
+      const a = {
+        pos, col, size,
+        posAttr: new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage),
+        colAttr: new THREE.BufferAttribute(col, 4).setUsage(THREE.DynamicDrawUsage),
+        sizeAttr: new THREE.BufferAttribute(size, 2).setUsage(THREE.DynamicDrawUsage),
+      };
+      geo.setAttribute('position', a.posAttr);
+      geo.setAttribute('aColor', a.colAttr);
+      geo.setAttribute('aSize', a.sizeAttr);
+      geo.setDrawRange(0, 0);
+      const pts = new THREE.Points(geo, this.pointsMat);
+      pts.frustumCulled = false;
+      pts.renderOrder = 6;
+      this.scene.add(pts);
+      a.geo = geo;
+      return a;
     };
-    this.spirit = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 4.8), new THREE.ShaderMaterial({
-      uniforms: this.spiritUniforms,
-      vertexShader: SPIRIT_VERT,
-      fragmentShader: SPIRIT_FRAG,
-      ...PREMULTIPLIED,
-    }));
-    this.spirit.frustumCulled = false;
-    this.spirit.renderOrder = 4;
-    scene.add(this.spirit);
+    this.pointsMat = new THREE.ShaderMaterial({
+      uniforms: { uTime: this.uniforms.uTime, uScale: { value: 800 } },
+      vertexShader: POINTS_VERT, fragmentShader: POINTS_FRAG, ...PREMULTIPLIED,
+    });
+    this.orbPts = make(MAX_ORBS);
+    this.partPts = make(MAX_PART);
+  }
+
+  // L'esprit : un surfeur d'or sur sa planche-pinceau, cape au vent
+  _buildRider() {
+    const mat = (col, side = THREE.FrontSide) => new THREE.ShaderMaterial({
+      uniforms: { uCol: { value: new THREE.Vector3(...col) }, uGhost: { value: 0 }, uTime: this.uniforms.uTime, uGlow: { value: 0 } },
+      vertexShader: RIDER_VERT, fragmentShader: RIDER_FRAG, side,
+    });
+    const gold = mat([1.0, 0.74, 0.26]), wood = mat([0.42, 0.20, 0.07]), pale = mat([1.0, 0.88, 0.55]);
+    const cape = mat([0.93, 0.36, 0.14], THREE.DoubleSide);
+    this.riderMats = [gold, wood, pale, cape];
+    // matières partagées par les pinceaux géants et les anneaux
+    this.brushMats = [mat([0.50, 0.26, 0.10]), mat([1.0, 0.76, 0.28]), mat([0.9, 0.3, 0.2])];
+    this.hoopMat = mat([1.0, 0.80, 0.34]);
+    this.hoopGeo = new THREE.TorusGeometry(4.4, 0.32, 8, 40);
+    const g = new THREE.Group();
+    const Y = new THREE.Vector3(0, 1, 0);
+    // membre : une capsule tendue entre deux points
+    const limb = (ax, ay, az, bx, by, bz, r, m) => {
+      const A = new THREE.Vector3(ax, ay, az), B = new THREE.Vector3(bx, by, bz);
+      const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(r, A.distanceTo(B), 3, 8), m);
+      mesh.position.copy(A).add(B).multiplyScalar(0.5);
+      mesh.quaternion.setFromUnitVectors(Y, B.clone().sub(A).normalize());
+      return mesh;
+    };
+    const box = (sx, sy, sz, m, x, y, z) => { const b = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), m); b.position.set(x, y, z); return b; };
+
+    // planche : un pinceau plat — manche de bois, virole d'or, touffe claire à l'avant
+    const board = new THREE.Group();
+    board.add(box(0.40, 0.06, 1.35, wood, 0, 0.04, 0.12));
+    board.add(box(0.42, 0.08, 0.20, gold, 0, 0.04, -0.60));
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.55, 8), pale);
+    tip.rotation.x = -Math.PI / 2; tip.position.set(0, 0.05, -0.96); tip.scale.set(1, 1, 0.35);
+    board.add(tip);
+    const tail = new THREE.Mesh(new THREE.SphereGeometry(0.2, 10, 6), wood);
+    tail.position.set(0, 0.04, 0.80); tail.scale.set(1, 0.18, 0.7);
+    board.add(tail);
+    g.add(board);
+
+    // corps : de trois quarts, genoux fléchis, épaules ouvertes vers la pente
+    const body = new THREE.Group();
+    body.add(limb(0.00, 0.10, -0.34, 0.13, 0.46, -0.30, 0.085, gold));   // tibia avant
+    body.add(limb(0.13, 0.46, -0.30, 0.02, 0.78, -0.12, 0.105, gold));   // cuisse avant
+    body.add(limb(0.00, 0.10, 0.34, 0.14, 0.46, 0.30, 0.085, gold));     // tibia arrière
+    body.add(limb(0.14, 0.46, 0.30, 0.02, 0.78, 0.12, 0.105, gold));     // cuisse arrière
+    body.add(limb(0.02, 0.80, 0.00, -0.02, 1.24, -0.10, 0.17, gold));    // buste, penché vers l'avant
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.165, 14, 10), pale);
+    head.position.set(-0.02, 1.53, -0.15);
+    body.add(head);
+    // bras : pivots aux épaules, ouverts en balancier
+    this.armF = new THREE.Group(); this.armF.position.set(0.10, 1.24, -0.20);
+    this.armF.add(limb(0, 0, 0, 0.30, -0.16, -0.26, 0.062, gold), limb(0.30, -0.16, -0.26, 0.50, -0.14, -0.50, 0.055, gold));
+    this.armB = new THREE.Group(); this.armB.position.set(-0.12, 1.24, 0.02);
+    this.armB.add(limb(0, 0, 0, -0.30, -0.14, 0.24, 0.062, gold), limb(-0.30, -0.14, 0.24, -0.52, -0.10, 0.46, 0.055, gold));
+    body.add(this.armF, this.armB);
+    g.add(body);
+
+    // cape : un ruban accroché aux épaules, que la vitesse étire
+    const CS = 12;
+    this.capePos = new Float32Array((CS + 1) * 2 * 3);
+    const cgeo = new THREE.BufferGeometry();
+    this.capeAttr = new THREE.BufferAttribute(this.capePos, 3).setUsage(THREE.DynamicDrawUsage);
+    cgeo.setAttribute('position', this.capeAttr);
+    const cidx = [];
+    for (let i = 0; i < CS; i++) { const a = i * 2; cidx.push(a, a + 1, a + 2, a + 2, a + 1, a + 3); }
+    cgeo.setIndex(cidx);
+    cgeo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array((CS + 1) * 2 * 3).fill(0).map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    this.capeMesh = new THREE.Mesh(cgeo, cape);
+    this.capeMesh.frustumCulled = false;
+    this.capeSeg = CS;
+    body.add(this.capeMesh);
+
+    this.riderBody = body;
+    this.riderGroup = g;
+    g.scale.setScalar(1.45);
+    this.scene.add(g);
+  }
+
+  /* ------------------------------ tronçons ------------------------------- */
+
+  _genChunk(k) {
+    const s0 = k * CH;
+    const rng = mulberry32(k * 7919 + 101);
+    const tab = tableau(tableauIndex(s0 + CH * 0.5));
+    const oY = baseY(s0);
+    const ch = { k, s0, origin: new THREE.Vector3(0, oY, -s0), props: [], rails: [], orbs: [], hoops: [], tab };
+
+    // --- maillage du relief
+    const nr = CH_ROWS + 1, nc = CH_COLS + 1;
+    const pos = new Float32Array(nr * nc * 3), nor = new Float32Array(nr * nc * 3), rel = new Float32Array(nr * nc);
+    const tmp = [0, 1, 0];
+    let v = 0;
+    for (let j = 0; j < nr; j++) {
+      const s = s0 + (j / CH_ROWS) * CH, z = -s, cx = centerX(s), by = baseY(s);
+      for (let i = 0; i < nc; i++) {
+        const t = (i / CH_COLS) * 2 - 1;
+        const u = HALF_W * (0.35 * t + 0.65 * Math.sign(t) * Math.pow(Math.abs(t), 2.2));   // maillage serré au centre
+        const x = cx + u, y = terrainY(x, z);
+        pos[v * 3] = x; pos[v * 3 + 1] = y - oY; pos[v * 3 + 2] = z + s0;
+        terrainNormal(x, z, tmp);
+        nor[v * 3] = tmp[0]; nor[v * 3 + 1] = tmp[1]; nor[v * 3 + 2] = tmp[2];
+        rel[v] = y - by;
+        v++;
+      }
+    }
+    const idx = new Uint32Array(CH_ROWS * CH_COLS * 6);
+    let q = 0;
+    for (let j = 0; j < CH_ROWS; j++) {
+      for (let i = 0; i < CH_COLS; i++) {
+        const a = j * nc + i, b = a + 1, c = a + nc, d = c + 1;
+        idx[q++] = a; idx[q++] = b; idx[q++] = c; idx[q++] = b; idx[q++] = d; idx[q++] = c;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    geo.setAttribute('aRel', new THREE.BufferAttribute(rel, 1));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    ch.mesh = new THREE.Mesh(geo, this.terrainMat);
+    ch.mesh.frustumCulled = false;
+    this.scene.add(ch.mesh);
+
+    const ki = kickerInfo(Math.floor((s0 + CH * 0.5) / KICK_P));
+    const kiN = kickerInfo(Math.floor((s0 + CH * 0.5) / KICK_P) + 1);
+    const nearKick = (s, u) => (ki.on && Math.abs(s - ki.lip) < 70 && Math.abs(u - ki.u) < 12)
+      || (kiN.on && Math.abs(s - kiN.lip) < 70 && Math.abs(u - kiN.u) < 12);
+    const orb = (x, y, z, kind = 0) => ch.orbs.push({ x, y, z, kind, got: false, pull: 0, seed: rng() });
+
+    // --- arbres et formes : denses sur les flancs, quelques-uns en slalom dans la vallée
+    const ar = tab.arbres;
+    const nPath = k < 4 ? 0 : 3;                    // les premières centaines de mètres sont dégagées
+    for (let i = 0; i < 30; i++) {
+      const s = s0 + rng() * CH;
+      const inPath = i < nPath;
+      const u = inPath ? (rng() - 0.5) * 60 : (rng() < 0.5 ? -1 : 1) * (36 + rng() * 70);
+      if (inPath && nearKick(s, u)) continue;
+      const x = centerX(s) + u, z = -s, y = terrainY(x, z);
+      const tint = ar.teintes[(rng() * ar.teintes.length) | 0];
+      const tint2 = ar.teintes[(rng() * ar.teintes.length) | 0];
+      const sc = 0.8 + rng() * 0.7;
+      ch.props.push({ x, y, z, sc, tint, tint2, forme: ar.forme, tronc: ar.tronc, r: ar.forme === 'cypres' ? 0.75 * sc : 0.5 * sc, h: 9 * sc, rot: rng() * TAU, sh: rng() });
+    }
+
+    // --- surfaces de glisse : coups de pinceau suspendus et pinceaux géants.
+    // Tous partent au ras du sol : il suffit d'arriver dessus pour s'y accrocher.
+    const nRails = k < 1 ? 0 : (rng() < 0.45 ? 2 : 1);
+    for (let j = 0; j < nRails; j++) {
+      const brush = rng() < 0.35;
+      const rs0 = s0 + 6 + rng() * 40, u0 = (rng() - 0.5) * 48;
+      const L = brush ? 26 + rng() * 12 : 62 + rng() * 50;
+      const n = Math.floor(L / 1.5) + 1;
+      const pts = new Float64Array(n * 3);
+      const hMax = brush ? 3.4 + rng() * 1.6 : 1.8 + rng() * 3.8;
+      const wav = brush ? 0 : (rng() - 0.5) * 18, ph = rng() * TAU;
+      for (let i = 0; i < n; i++) {
+        const t = i / (n - 1), s = rs0 + t * L;
+        const u = u0 + wav * Math.sin(t * Math.PI * 1.3 + ph) * t;
+        const x = centerX(s) + u, z = -s;
+        // le ruban s'élève puis redescend et finit en lèvre ; le pinceau est une rampe droite
+        const h = brush ? 0.3 + hMax * t
+          : 0.3 + hMax * Math.max(0, Math.sin(Math.PI * Math.min(1, t * 1.1))) ** 1.1 + 1.3 * smoothstep(0.84, 1, t);
+        pts[i * 3] = x; pts[i * 3 + 1] = terrainY(x, z) + h; pts[i * 3 + 2] = z;
+      }
+      const rail = { pts, n, s0: rs0, u0, ds: L / (n - 1), seed: rng(), brush, color: tab.palette[(rng() * tab.palette.length) | 0] };
+      rail.mesh = brush ? this._brushMesh(rail) : this._railMesh(rail);
+      this.scene.add(rail.mesh);
+      ch.rails.push(rail);
+      for (let i = 3; i < n - 1; i += 3) orb(pts[i * 3], pts[i * 3 + 1] + 1.4, pts[i * 3 + 2], rng() < 0.2 ? 1 : 0);
+    }
+
+    // --- anneaux : un cercle d'or suspendu après chaque tremplin, à traverser en plein vol
+    for (const kk of [ki, kiN]) {
+      if (!kk.on || kk.lip < s0 || kk.lip >= s0 + CH) continue;
+      const hs = kk.lip + 26, hx = centerX(hs) + kk.u;
+      const hoop = { x: hx, y: terrainY(centerX(kk.lip) + kk.u, -kk.lip) + 5.2 - (baseY(kk.lip) - baseY(hs)) * 0.4, z: -hs, r: 4.4, done: false };
+      hoop.mesh = new THREE.Mesh(this.hoopGeo, this.hoopMat);
+      hoop.mesh.frustumCulled = false;
+      this.scene.add(hoop.mesh);
+      ch.hoops.push(hoop);
+    }
+
+    // --- lumières : lignes à suivre, arches au-dessus des tremplins
+    if (k >= 1) {
+      const lanes = 1 + ((rng() * 2) | 0);
+      for (let l = 0; l < lanes; l++) {
+        const ls = s0 + rng() * (CH - 40), u = (rng() - 0.5) * 50, dir = (rng() - 0.5) * 0.5;
+        for (let i = 0; i < 7; i++) {
+          const s = ls + i * 5.5, uu = u + dir * i * 5.5;
+          const x = centerX(s) + uu, z = -s;
+          orb(x, terrainY(x, z) + 1.2, z);
+        }
+      }
+      for (const kk of [ki, kiN]) {
+        if (!kk.on || kk.lip < s0 || kk.lip >= s0 + CH) continue;
+        for (let i = 1; i <= 7; i++) {
+          const t = i * 0.16, s = kk.lip + 36 * t;
+          const x = centerX(s) + kk.u, z = -s;
+          orb(x, terrainY(centerX(kk.lip) + kk.u, -kk.lip) + 1.5 + 10 * t - 0.5 * AIR_G * 0.62 * t * t - (baseY(kk.lip) - baseY(s)) * 0.55, z, i === 4 ? 1 : 0);
+        }
+      }
+    }
+    return ch;
+  }
+
+  // Ruban épais : un tube aplati le long du rail
+  _railMesh(rail) {
+    const { pts, n } = rail;
+    const R = 6;
+    const pos = new Float32Array(n * R * 3), dat = new Float32Array(n * R * 3), col = new Float32Array(n * R * 3);
+    const ox = pts[0], oy = pts[1], oz = pts[2];
+    let len = 0;
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+      let tx = pts[b * 3] - pts[a * 3], ty = pts[b * 3 + 1] - pts[a * 3 + 1], tz = pts[b * 3 + 2] - pts[a * 3 + 2];
+      const tl = Math.hypot(tx, ty, tz); tx /= tl; ty /= tl; tz /= tl;
+      // côté = tangent x haut
+      let sx = -tz, sz = tx; const sl = Math.hypot(sx, sz) || 1; sx /= sl; sz /= sl;
+      const ux = -ty * sz, uy = tz * sx - tx * sz, uz = ty * sx;        // haut = côté x tangent
+      if (i > 0) len += Math.hypot(pts[i * 3] - pts[(i - 1) * 3], pts[i * 3 + 1] - pts[(i - 1) * 3 + 1], pts[i * 3 + 2] - pts[(i - 1) * 3 + 2]);
+      const taper = Math.pow(Math.max(0, Math.sin(Math.PI * i / (n - 1))), 0.35);   // le sinus peut passer sous zéro par arrondi
+      for (let r = 0; r < R; r++) {
+        const ang = (r / R) * TAU, c = Math.cos(ang), sn = Math.sin(ang);
+        const w = 0.44 * taper * c, h = 0.22 * taper * sn - 0.22 * taper;
+        const v = (i * R + r) * 3;
+        pos[v] = pts[i * 3] - ox + sx * w + ux * h;
+        pos[v + 1] = pts[i * 3 + 1] - oy + uy * h;
+        pos[v + 2] = pts[i * 3 + 2] - oz + sz * w + uz * h;
+        dat[v] = len; dat[v + 1] = c; dat[v + 2] = rail.seed;
+        col[v] = rail.color[0]; col[v + 1] = rail.color[1]; col[v + 2] = rail.color[2];
+      }
+    }
+    const idx = new Uint16Array((n - 1) * R * 6);
+    let q = 0;
+    for (let i = 0; i < n - 1; i++) {
+      for (let r = 0; r < R; r++) {
+        const a = i * R + r, b = i * R + (r + 1) % R, c = a + R, d = b + R;
+        idx[q++] = a; idx[q++] = c; idx[q++] = b; idx[q++] = b; idx[q++] = c; idx[q++] = d;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('aRail', new THREE.BufferAttribute(dat, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    const mesh = new THREE.Mesh(geo, this.railMat);
+    mesh.frustumCulled = false;
+    mesh.userData.origin = new THREE.Vector3(ox, oy, oz);
+    return mesh;
+  }
+
+  // Pinceau géant couché sur la pente : on monte par le manche, on décolle par la touffe
+  _brushMesh(rail) {
+    const { pts, n } = rail;
+    const A = new THREE.Vector3(pts[0], pts[1], pts[2]), B = new THREE.Vector3(pts[(n - 1) * 3], pts[(n - 1) * 3 + 1], pts[(n - 1) * 3 + 2]);
+    const g = new THREE.Group();
+    g.userData.origin = A.clone();
+    const dir = B.clone().sub(A), len = dir.length();
+    g.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+    const piece = (geo, mat, y) => { const m = new THREE.Mesh(geo, mat); m.position.y = y; m.frustumCulled = false; g.add(m); };
+    // l'arête de glisse passe par le dessus : le manche est décalé d'un rayon vers le bas (z local)
+    const R = 0.62;
+    const handle = new THREE.CylinderGeometry(R * 0.9, R * 0.5, len * 0.74, 10, 1); handle.translate(0, 0, -R);
+    const ferrule = new THREE.CylinderGeometry(R * 1.05, R * 0.95, len * 0.10, 10, 1); ferrule.translate(0, 0, -R);
+    const tuft = new THREE.ConeGeometry(R * 1.25, len * 0.24, 10, 3); tuft.translate(0, 0, -R);
+    piece(handle, this.brushMats[0], len * 0.37);
+    piece(ferrule, this.brushMats[1], len * 0.79);
+    const tm = this.brushMats[2].clone();
+    tm.uniforms = { ...this.brushMats[2].uniforms, uCol: { value: new THREE.Vector3(rail.color[0], rail.color[1], rail.color[2]) } };
+    piece(tuft, tm, len * 0.96);
+    return g;
+  }
+
+  _disposeChunk(ch) {
+    this.scene.remove(ch.mesh);
+    ch.mesh.geometry.dispose();
+    for (const r of ch.rails) {
+      this.scene.remove(r.mesh);
+      r.mesh.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    }
+    for (const h of ch.hoops) this.scene.remove(h.mesh);
+  }
+
+  _updateChunks() {
+    const k0 = Math.max(0, Math.floor(this.s / CH) - BEHIND), k1 = Math.floor(this.s / CH) + AHEAD;
+    let changed = false;
+    for (let k = k0; k <= k1; k++) {
+      if (!this.chunks.has(k)) { this.chunks.set(k, this._genChunk(k)); changed = true; }
+    }
+    for (const [k, ch] of this.chunks) {
+      if (k < k0 || k > k1) {
+        if (this.rider.rail && ch.rails.includes(this.rider.rail)) continue;
+        this._disposeChunk(ch); this.chunks.delete(k); changed = true;
+      }
+    }
+    if (changed) this._rebuildProps();
+  }
+
+  _rebuildProps() {
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), sc = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
+    const count = { cone: 0, blob: 0, trunk: 0 };
+    this.propAnchor.copy(this.origin);
+    const A = this.propAnchor;
+    const add = (name, x, y, z, sx, sy, sz, rot, col) => {
+      const mesh = this.props[name];
+      const i = count[name];
+      if (i >= MAX_PROPS) return;
+      q.setFromAxisAngle(up, rot);
+      m4.compose(p.set(x - A.x, y - A.y, z - A.z), q, sc.set(sx, sy, sz));
+      mesh.setMatrixAt(i, m4);
+      mesh.instanceColor.setXYZ(i, col[0], col[1], col[2]);
+      count[name]++;
+    };
+    for (const ch of this.chunks.values()) {
+      for (const o of ch.props) {
+        const s = o.sc, y = o.y - 0.4;
+        if (o.forme === 'cypres') {
+          add('cone', o.x, y, o.z, 1.5 * s, (9 + 5 * o.sh) * s, 1.5 * s, o.rot, o.tint);
+        } else if (o.forme === 'bouleau') {
+          add('trunk', o.x, y, o.z, 0.42 * s, 17 * s, 0.42 * s, o.rot, o.tronc);
+          add('blob', o.x, y + 15 * s, o.z, 3.4 * s, 2.6 * s, 3.4 * s, o.rot, o.tint);
+          add('blob', o.x + 1.6 * s, y + 12.5 * s, o.z - 1.2 * s, 2.4 * s, 1.9 * s, 2.4 * s, o.rot, o.tint);
+        } else if (o.forme === 'boule') {
+          const c2 = o.tint2 || o.tint;
+          add('trunk', o.x, y, o.z, 0.5 * s, 5.0 * s, 0.5 * s, o.rot, o.tronc);
+          add('blob', o.x, y + 6.6 * s, o.z, 3.4 * s, 2.8 * s, 3.4 * s, o.rot, o.tint);
+          add('blob', o.x + 2.0 * s * Math.cos(o.rot), y + 5.4 * s, o.z + 2.0 * s * Math.sin(o.rot), 2.3 * s, 2.0 * s, 2.3 * s, o.rot + 1, c2);
+          add('blob', o.x - 1.7 * s * Math.cos(o.rot), y + 7.6 * s, o.z - 1.5 * s * Math.sin(o.rot), 2.2 * s, 1.9 * s, 2.2 * s, o.rot + 2, c2);
+        } else if (o.sh < 0.5) {
+          add('cone', o.x, y, o.z, 2.2 * s, (5 + 6 * o.sh) * s, 2.2 * s, o.rot, o.tint);
+        } else {
+          add('trunk', o.x, y, o.z, 0.3 * s, 4.5 * s, 0.3 * s, o.rot, o.tronc);
+          add('blob', o.x, y + 6.0 * s, o.z, 2.6 * s, 2.6 * s, 2.6 * s, o.rot, o.tint);
+        }
+      }
+    }
+    for (const name in this.props) {
+      const mesh = this.props[name];
+      mesh.count = count[name];
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.instanceColor.needsUpdate = true;
+    }
   }
 
   /* ----------------------------- entrées du joueur ----------------------- */
 
+  // Espace : au sol, se regrouper (vitesse) et charger le saut ; en l'air, coup d'aile
   press() {
     if (this.inputHold) return;
     this.inputHold = true;
-    this.pressVy = this.player.vy;
-    this.pressAir = !this.player.surf;
+    const p = this.rider;
+    if (!p.ground && !p.rail) this.flap();
   }
 
-  // Un appui bref en plein vol est un coup d'aile : l'amorce de plongeon est annulée
-  release(duration) {
+  release() {
+    if (!this.inputHold) return;
     this.inputHold = false;
-    const p = this.player;
-    if (duration < 0.17 && this.pressAir && !p.surf && p.y - terrainH(p.x) > 2.5) {
-      p.vy = Math.max(p.vy, this.pressVy);
-      this.flap();
+    if (this.playing) this._jump();
+  }
+
+  _jump() {
+    const p = this.rider;
+    if (p.tumble > 0) { this.charge = 0; return; }
+    const power = JUMP + JUMP_CHARGE * this.charge;
+    this.charge = 0;
+    if (p.rail) {
+      p.rail = null; p.ground = false; p.air = 0; p.spin = 0; p.pitch = 0; p.railCd = 0.4;
+      p.vy += power;
+      this.events.push({ type: 'railEnd', dist: p.railDist });
+      this.events.push({ type: 'takeoff', power });
+    } else if (p.ground) {
+      const n = terrainNormal(p.x, p.z);
+      p.vx += n[0] * power; p.vy += n[1] * power; p.vz += n[2] * power;
+      p.ground = false; p.air = 0; p.spin = 0; p.pitch = 0;
+      p.y += 0.06;
+      this.events.push({ type: 'takeoff', power });
     }
   }
 
   flap() {
-    const p = this.player;
-    if (!this.playing || p.surf || this.wings <= 0) return false;
+    const p = this.rider;
+    if (!this.playing || p.ground || p.rail || this.wings <= 0 || p.tumble > 0) return false;
     this.wings--;
-    p.vy = Math.max(p.vy, 2) + 19;
-    p.vx += 4;
-    this.flapT = 1;
-    this.events.push({ type: 'flap', x: p.x, y: p.y });
+    p.vy = Math.max(p.vy, 0) + 11;
+    const h = Math.hypot(p.vx, p.vz) || 1;
+    p.vx += (p.vx / h) * 3; p.vz += (p.vz / h) * 3;
+    this.events.push({ type: 'flap' });
     return true;
   }
 
-  /* -------------------------------- physique ----------------------------- */
-
-  // Surface traversée par le haut entre (px,py) et (x,y) : ruban (sens unique) ou vague
-  _probe(px, py, x, y) {
-    for (const r of this.ribbons) {
-      if (x < r.x0 || x > r.x1) continue;
-      if (py >= r.f(Math.max(px, r.x0)) - 0.02 && y <= r.f(x)) return r;
-    }
-    return y <= terrainH(x) ? GROUND : null;
-  }
-
-  _padAt(x) {
-    for (const g of this.gadgets) {
-      if (g.type === 'pad' && g.cd <= 0 && Math.abs(x - g.x) < 1.9) return g;
-    }
-    return null;
-  }
-
-  // Fleur-trampoline : renvoie l'esprit vers le ciel, amortit n'importe quelle chute
-  _bounce(pad) {
-    const p = this.player;
-    const sp = Math.max(Math.hypot(p.vx, p.vy), 20);
-    p.surf = null;
-    p.air = 0;
-    p.y = terrainH(p.x) + 0.05;
-    p.vy = 21 + 0.22 * sp;
-    p.vx = Math.max(p.vx, 16);
-    pad.cd = 0.6;
-    pad.flash = 1;
-    this._gain(20);
-    this._useRule();
-    this.events.push({ type: 'pad', x: p.x, y: p.y });
-  }
+  /* -------------------------------- règles ------------------------------- */
 
   _gain(pts) { if (this.playing) this.score += pts * (this.grace > 0 ? 2 : 1); }
 
-  _defi(type, val, absolute = false) {
+  _defi(type, val) {
     if (!this.playing) return;
     for (let i = 0; i < this.defis.length; i++) {
       const d = this.defis[i];
       if (d.type !== type || d.done) continue;
-      d.val = absolute ? Math.max(d.val, val) : d.val + val;
+      d.val += val;
       if (d.val >= d.goal) {
         d.done = true;
         this._gain(300);
@@ -559,275 +777,369 @@ export class World {
     }
   }
 
-  _useRule() { this._defi('regle', 1); }
-
   _addGrace(v) {
     if (!this.playing || this.grace > 0) return;
     this.graceMeter = Math.min(1, this.graceMeter + v);
     if (this.graceMeter >= 1) {
-      // état de grâce : vitesse, invulnérabilité, score doublé
       this.grace = GRACE_TIME;
-      const p = this.player;
-      if (p.surf) p.s = Math.max(p.s, GRACE_SPEED); else p.vx = Math.max(p.vx, GRACE_SPEED * 0.9);
       this.events.push({ type: 'grace' });
     }
   }
 
   _hurt(cause) {
-    const p = this.player;
+    const p = this.rider;
     this.lives--;
     this.invuln = INVULN;
     this.chain = 0;
     this.graceMeter = 0;
-    this.squash = 1;
-    this.events.push({ type: 'hurt', cause, lives: this.lives, x: p.x, y: p.y });
-    for (let i = 0; i < 40; i++) {
-      const a = Math.random() * TAU, sp = 4 + Math.random() * 16;
-      this._spawn(p.x, p.y + 0.6, Math.cos(a) * sp + p.vx * 0.3, Math.sin(a) * sp, 0.5 + Math.random() * 0.8,
-        0.2 + Math.random() * 0.4, INK, 0.95, 0, 26, 0.8);
+    this.events.push({ type: 'hurt', cause, lives: this.lives });
+    for (let i = 0; i < 46; i++) {
+      this._spawn(p.x, p.y + 0.8, p.z, rand(-9, 9) + p.vx * 0.3, rand(2, 12), rand(-9, 9) + p.vz * 0.3,
+        rand(0.5, 1.2), rand(0.25, 0.55), INK, 0.95, 0, 20, 0.8);
     }
     if (this.lives <= 0) {
-      // la toile s'efface : l'esprit se dissout en encre dorée
       this.alive = false;
       this.blancOn = true;
-      this.spirit.visible = false;
-      for (let i = 0; i < 90; i++) {
-        const a = Math.random() * TAU, sp = 2 + Math.random() * 20;
-        this._spawn(p.x, p.y + 0.6, Math.cos(a) * sp, Math.sin(a) * sp, 0.8 + Math.random() * 1.6,
-          0.2 + Math.random() * 0.3, GOLD, 1.3, 1, 8, 1.2, 0.04);
+      this.riderGroup.visible = false;
+      for (let i = 0; i < 110; i++) {
+        this._spawn(p.x, p.y + 0.8, p.z, rand(-12, 12), rand(-2, 16), rand(-12, 12), rand(0.8, 2.4), rand(0.25, 0.45), GOLD, 1.3, 1, 6, 1.0);
       }
       this.events.push({ type: 'death', cause });
     }
   }
 
-  // Objets propres aux peintres : rebonds, tourbillons, colonnes d'air, flèches, taches
-  _gadgets(dt) {
-    const p = this.player;
-    const cx = p.x, cy = p.y + 0.6;
-    for (const g of this.gadgets) {
-      if (g.dead || g.type === 'pad') continue;
-      const dx = cx - g.x;
-      if (dx < -g.reach || dx > g.reach) continue;
-      const dy = cy - g.y;
-      const d2 = dx * dx + dy * dy;
+  // Chute : on dégringole, la vitesse s'effondre ; en survie, une vie s'en va
+  _crash(cause, keep = 0.4) {
+    const p = this.rider;
+    p.vx *= keep; p.vy = Math.max(p.vy * keep, 2.5); p.vz *= keep;
+    p.tumble = 0.9;
+    this.chain = 0;
+    this.charge = 0;
+    p.propCd = 1.3;                  // le temps de se relever, on ne se recogne pas
+    this.events.push({ type: 'crash', cause });
+    if (cause !== 'figure' && this.vulnerable) this._hurt(cause);
+  }
 
-      if (g.type === 'bumper') {
-        const R = g.r + 0.55;
-        if (p.surf || g.cd > 0 || d2 >= R * R) continue;
-        const d = Math.sqrt(d2) || 1;
-        let nx = dx / d, ny = dy / d;
-        if (g.up) {                        // ombrelles et feuilles : toujours vers le haut
-          nx *= 0.35; ny = Math.abs(ny) * 0.6 + 0.8;
-          const l = Math.hypot(nx, ny); nx /= l; ny /= l;
-        }
-        const vn = p.vx * nx + p.vy * ny;
-        if (vn < 0) { p.vx -= 2 * vn * nx; p.vy -= 2 * vn * ny; }
-        const sp = Math.max(Math.hypot(p.vx, p.vy) * 1.04, 30);
-        let ux = p.vx, uy = p.vy;
-        const l = Math.hypot(ux, uy) || 1; ux /= l; uy /= l;
-        if (ux < 0.45) { ux = 0.45; uy = (uy < 0 ? -1 : 1) * 0.893; }   // on avance toujours
-        if (g.up && uy < 0.5) { uy = 0.5; ux = 0.866; }
-        p.vx = ux * sp; p.vy = uy * sp;
-        p.x = g.x + nx * R; p.y = g.y + ny * R - 0.6;
-        g.cd = 0.3; g.flash = 1;
-        this._gain(25);
-        this._addGrace(0.1);
-        this._useRule();
-        this.events.push({ type: 'bump', x: g.x, y: g.y, note: g.note });
-
-      } else if (g.type === 'boost') {
-        const R = g.r + 0.7;
-        if (g.cd > 0 || d2 >= R * R) continue;
-        if (p.surf) {
-          p.s = Math.max(p.s + 10, 40);
-        } else {
-          const sp = Math.max(Math.hypot(p.vx, p.vy) + 12, 44);
-          p.vx = Math.cos(g.ang) * sp; p.vy = Math.sin(g.ang) * sp;
-        }
-        g.cd = 0.5; g.flash = 1;
-        this._gain(20);
-        this._addGrace(0.12);
-        this._useRule();
-        this.events.push({ type: 'boost', x: g.x, y: g.y });
-
-      } else if (g.type === 'blot') {
-        const R = g.r * 0.8 + 0.5;
-        if (d2 >= R * R) continue;
-        g.dead = true;
-        for (let i = 0; i < 26; i++) {
-          const a = Math.random() * TAU, sp = 3 + Math.random() * 12;
-          this._spawn(g.x, g.y, Math.cos(a) * sp + p.vx * 0.3, Math.sin(a) * sp, 0.5 + Math.random() * 0.7,
-            0.2 + Math.random() * 0.45, INK, 0.95, 0, 24, 0.8);
-        }
-        if (this.grace > 0) {
-          this._gain(50);                    // en état de grâce, l'esprit traverse l'encre
-          this.events.push({ type: 'blotPop', x: g.x, y: g.y });
-        } else if (this.vulnerable) {
-          this._hurt('tache');
-        } else if (this.invuln <= 0) {
-          // sans enjeu de vie, l'encre englue : on perd son élan
-          if (p.surf) p.s *= 0.6; else { p.vx *= 0.6; p.vy *= 0.6; }
-          this.events.push({ type: 'blotPop', x: g.x, y: g.y });
-        }
-
-      } else if (g.type === 'swirl') {
-        if (p.surf || d2 >= g.r * g.r) continue;
-        const d = Math.sqrt(d2) || 1;
-        const fall = 1 - d / g.r;
-        const k = 0.5 - 0.5 * dy / d;                 // la volute aspire par le bas, relâche vers le haut
-        p.vx += (-dy / d) * 62 * k * fall * dt;
-        p.vy += ((dx / d) * 62 * k + 26) * fall * dt;
-        p.vx = Math.max(p.vx, 9);
-        const sp = Math.hypot(p.vx, p.vy);
-        if (sp > 66) { p.vx *= 66 / sp; p.vy *= 66 / sp; }
-        if (this.time - g.seen > 0.4) {
-          this._gain(15);
-          this._useRule();
-          this.events.push({ type: 'swirl', x: g.x, y: g.y });
-        }
-        g.seen = this.time;
-
-      } else if (g.type === 'shaft') {
-        if (p.surf || Math.abs(dx) > g.w || cy > g.top) continue;
-        if (!this.hold) p.vy = Math.min(p.vy + 72 * dt, 30);
-        if (this.time - g.seen > 0.4) {
-          this._gain(15);
-          this._useRule();
-          this.events.push({ type: 'shaft', x: g.x, y: cy });
-        }
-        g.seen = this.time;
+  _collect(o) {
+    const n = o.kind === 1 ? 3 : 1;
+    this.radiance = Math.min(1, this.radiance + 0.02 * n);
+    this.events.push({ type: 'collect', kind: o.kind });
+    for (let i = 0; i < 7; i++) {
+      this._spawn(o.x, o.y, o.z, rand(-5, 5) + this.rider.vx * 0.6, rand(-2, 6), rand(-5, 5) + this.rider.vz * 0.6,
+        rand(0.3, 0.7), rand(0.3, 0.5), GOLD, 1.4, 1, 0, 2.0);
+    }
+    if (!this.playing) return;
+    this.stats.lights += n;
+    this._gain(10 * n);
+    this._defi('lumieres', n);
+    if (this.wings < MAX_WINGS) {
+      this.wingLights += n;
+      if (this.wingLights >= WING_COST) { this.wingLights = 0; this.wings++; this.events.push({ type: 'wing' }); }
+    }
+    if (this.mode === 'survie') {
+      this.lifeLights = Math.min(this.lifeGoal, this.lifeLights + n);
+      if (this.lifeLights >= this.lifeGoal && this.lives < this.maxLives) {
+        this.lives++; this.lifeLights = 0; this.lifeGoal += 30;
+        this.events.push({ type: 'life', lives: this.lives });
       }
     }
   }
+
+  /* -------------------------------- physique ----------------------------- */
 
   _step(dt) {
-    const p = this.player;
-    const hold = this.hold;
-    p.px = p.x; p.py = p.y;
+    const p = this.rider;
+    if (p.tumble > 0) p.tumble -= dt;
+    if (p.railCd > 0) p.railCd -= dt;
+    if (p.propCd > 0) p.propCd -= dt;
+    if (this.hold && (p.ground || p.rail)) this.charge = Math.min(1, this.charge + dt / 0.55);
+    if (p.rail) { this._stepRail(dt); return; }
 
-    if (p.surf) {
-      const s = p.surf;
-      if (s.isGround) {
-        const pad = this._padAt(p.x);
-        if (pad) { this._bounce(pad); return; }
-      }
-      const sl = surfSlope(s, p.x);
-      const inv = 1 / Math.hypot(1, sl);
-      const tx = inv, ty = sl * inv;
-      const g = G * (hold ? DIVE_GROUND : LIGHT_GROUND);   // lourd en plongeon, léger relâché
-      p.s -= g * ty * dt;                         // la pente donne ou reprend l'élan
+    const st = p.tumble > 0 ? 0 : this.steer;
+    if (p.ground) {
+      const n = terrainNormal(p.x, p.z);
+      const nx = n[0], ny = n[1], nz = n[2];
+      const sp0 = Math.hypot(p.vx, p.vy, p.vz);
+      p.yaw += st * 1.75 / (1 + sp0 / 70) * dt;
+      // une planche lâchée cherche la ligne de plus grande pente : sans consigne, elle y revient doucement
+      const gx = ny * nx, gz = ny * nz;
+      if (gx * gx + gz * gz > 0.0016) p.yaw += clamp(angDiff(Math.atan2(gx, -gz), p.yaw), -1, 1) * 0.9 * (1 - Math.abs(st)) * dt;
+      p.yaw = clamp(p.yaw, -1.5, 1.5);
+
+      // direction de la planche, couchée dans le plan de la pente
+      let fx = Math.sin(p.yaw), fz = -Math.cos(p.yaw), fy = -(nx * fx + nz * fz) / ny;
+      const fl = Math.hypot(fx, fy, fz); fx /= fl; fy /= fl; fz /= fl;
+
+      // la gravité tire le long de la pente
+      p.vx += G * ny * nx * dt; p.vy -= G * (1 - ny * ny) * dt; p.vz += G * ny * nz * dt;
+      const vn = p.vx * nx + p.vy * ny + p.vz * nz;
+      p.vx -= vn * nx; p.vy -= vn * ny; p.vz -= vn * nz;
+
+      // la carre mord : ce qui n'est pas dans l'axe de la planche s'éteint vite
+      let vf = p.vx * fx + p.vy * fy + p.vz * fz;
+      let lx = p.vx - vf * fx, ly = p.vy - vf * fy, lz = p.vz - vf * fz;
+      const grip = Math.exp(-(p.tumble > 0 ? 1.2 : 6.5) * dt);
+      this.slip = Math.hypot(lx, ly, lz);
+      lx *= grip; ly *= grip; lz *= grip;
+
       if (this.grace > 0) {
-        if (p.s < GRACE_SPEED) p.s += 40 * dt;    // l'état de grâce emporte tout
-      } else if (s.isGround) {
-        p.s -= p.s * 0.045 * dt;                  // frottement de la peinture
-        if (p.s < CRUISE) p.s += 12 * dt;         // le courant de la toile porte l'esprit
-      } else if (p.s < RAIL) {
-        p.s += 16 * dt;                           // un ruban est un rail : il entraîne
-      }
-      p.s = clamp(p.s, MIN_S, MAX_S);
-      const vx = p.s * tx;
-      let vy = p.s * ty;
-      p.vx = vx; p.vy = vy;
-      // envol : la surface se dérobe plus vite que la gravité ne rappelle, ou le ruban s'achève
-      if (vx * vx * -surfCurv(s, p.x) > g || p.x + vx * dt > s.x1) {
-        if (s.isGround && vy > 4 && this.catapulte) { vy *= 1.35; p.vy = vy; }   // Hokusai : la crête projette
-        p.surf = null;
-        p.air = 0;
-        p.x += vx * dt;
-        p.y += vy * dt;
-        if (vy > 4 && p.s > 15) this.events.push({ type: 'takeoff', power: vy, speed: p.s, x: p.x, y: p.y });
+        if (vf < GRACE_SPEED) vf += 30 * dt;                    // l'état de grâce emporte tout
       } else {
-        p.x += vx * dt;
-        p.y = s.f(p.x);
+        const tuck = this.hold && p.tumble <= 0;
+        vf -= Math.sign(vf) * ((tuck ? 0.0017 : 0.0027) * vf * vf + 0.35 + Math.abs(st) * Math.abs(vf) * 0.10) * dt;
+        if (this.pitchIn < -0.3 && vf > 9) { vf -= 18 * dt; this.slip = Math.max(this.slip, 3); }   // frein : la planche dérape
       }
-      this._gadgets(dt);
+      if (vf < 8) vf += 10 * dt;                                 // la toile porte toujours l'esprit
+      vf = Math.min(vf, MAX_S);
+      p.vx = vf * fx + lx; p.vy = vf * fy + ly; p.vz = vf * fz + lz;
+
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      if (this._tryRail(true)) return;
+      const h = terrainY(p.x, p.z);
+      const n2 = terrainNormal(p.x, p.z);
+      const vn2 = p.vx * n2[0] + p.vy * n2[1] + p.vz * n2[2];
+      // envol : le sol se dérobe plus vite que la gravité ne rappelle
+      if (vn2 > G * n2[1] * dt + 0.25 && p.y > h + 0.02 && p.tumble <= 0) {
+        p.ground = false; p.air = 0; p.spin = 0; p.pitch = 0;
+        if (vn2 > 1.5) this.events.push({ type: 'takeoff', power: 4 + vn2 * 2 });
+      } else {
+        p.y = h;
+      }
+      this._hitProps();
     } else {
-      let g = G;
-      if (hold) g *= DIVE_AIR;
-      else g *= (p.vy > 0 ? GLIDE_UP : GLIDE_DOWN) * (p.y > STRATO ? 0.85 : 1);
-      p.vy = Math.max(p.vy - g * dt, -72);
-      p.vx = Math.max(p.vx - p.vx * 0.02 * dt, 8);
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      p.vy -= AIR_G * dt;
+      p.yaw += st * SPIN * dt; p.spin += st * SPIN * dt;
+      p.pitch += this.pitchIn * FLIP * dt;
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
       p.air += dt;
-      this._gadgets(dt);
-      if (!this.alive) return;
-      const s = this._probe(p.px, p.py, p.x, p.y);
-      if (!s) return;
+      if (this._tryRail(false)) return;
+      this._hoops();
+      this._hitProps();
+      const h = terrainY(p.x, p.z);
+      if (p.y <= h) this._land(h);
+    }
+  }
 
-      const pad = s.isGround ? this._padAt(p.x) : null;
-      if (pad) { this._bounce(pad); return; }
+  _land(h) {
+    const p = this.rider;
+    const n = terrainNormal(p.x, p.z);
+    const vn = p.vx * n[0] + p.vy * n[1] + p.vz * n[2];
+    const impact = -vn;
+    p.vx -= vn * n[0]; p.vy -= vn * n[1]; p.vz -= vn * n[2];
+    p.y = h; p.ground = true;
+    const travel = Math.atan2(p.vx, -p.vz);
+    let d = angDiff(p.yaw, travel);
+    if (Math.abs(d) > Math.PI / 2) { p.yaw += Math.PI; d = angDiff(p.yaw, travel); }    // réception en marche arrière : on se retourne
+    const flips = Math.round(p.pitch / TAU);
+    const pitchErr = Math.abs(p.pitch - flips * TAU);
+    const long = p.air > 0.3;
+    // sans figure tentée, la réception se fait toute seule ; sinon il faut la replaquer
+    const tried = Math.abs(p.spin) > 0.35 || Math.abs(p.pitch) > 0.35;
+    const clean = p.tumble <= 0 && (!tried || (Math.abs(d) < 0.62 && pitchErr < 0.75));
+    if (!tried) d = 0;
+    const half = Math.floor((Math.abs(p.spin) + 0.6) / Math.PI);               // demi-tours accomplis
+    const violent = long && impact > hurtImpact(this.tabIndex);
 
-      const sl = surfSlope(s, p.x);
-      const inv = 1 / Math.hypot(1, sl);
-      const tx = inv, ty = sl * inv;
-      const sp = Math.hypot(p.vx, p.vy);
-      const vt = p.vx * tx + p.vy * ty;
-      const align = vt / sp;
-      const impact = Math.abs(-p.vx * ty + p.vy * tx);
-      const long = p.air > 0.25;
-      const perfect = hold && sl < -0.18 && align > 0.86 && p.air > 0.3 && sp > 14;
-      const violent = long && !perfect && impact > hurtImpact(this.tabIndex);
-
-      if (perfect) {
-        this.chain++;
-        this.stats.perfects++;
-        this.stats.bestChain = Math.max(this.stats.bestChain, this.chain);
-        this._gain(100 * Math.min(this.chain, 5));
-        this._defi('parfaits', 1);
-        this._addGrace(0.4);
-      } else if (p.air > 0.6 && align < 0.75) {
-        this.chain = 0;                 // la série s'arrête, la jauge de grâce reste acquise
-      }
-      // plongeon parfait : toute la vitesse est conservée, et la surface en rend davantage
-      p.s = clamp(perfect ? sp + 4 + Math.min(this.chain, 5) : vt, MIN_S, MAX_S);
-      p.y = s.f(p.x);
-      p.surf = s;
-      if (!s.isGround && long) this._defi('rubans', 1);
-      if (long) {
-        this.events.push({
-          type: 'land', perfect, violent, impact, speed: p.s, chain: this.chain, ribbon: !s.isGround,
-          x: p.x, y: p.y, nx: -ty, ny: tx,
-        });
-      }
-      if (violent && this.vulnerable) {
-        p.s = Math.max(MIN_S, vt * 0.5);
-        this._hurt('choc');
+    if (!clean || violent) {
+      p.yaw = travel; p.pitch = 0; p.spin = 0;
+      this.events.push({ type: 'land', clean: false, impact });
+      this._crash(violent ? 'choc' : 'figure');
+      return;
+    }
+    p.yaw = travel + d * 0.4;
+    let pts = 0, name = '';
+    if (half > 0) { pts += [0, 150, 400, 800, 1300, 2000][Math.min(half, 5)]; name = `${half * 180}°`; }
+    if (flips !== 0) { pts += 500 * Math.abs(flips); name += (name ? ' + ' : '') + (Math.abs(flips) > 1 ? `${Math.abs(flips)} saltos` : 'salto'); }
+    p.pitch = 0; p.spin = 0;
+    if (pts > 0) {
+      // figure réussie : la pente rend l'élan, la série s'allonge
+      this.chain++;
+      const k = 1 + Math.min(0.22, pts / 5000);
+      p.vx *= k; p.vy *= k; p.vz *= k;
+      this.stats.figures++;
+      this.stats.bestFigure = Math.max(this.stats.bestFigure, pts);
+      this._gain(pts * Math.min(this.chain, 4));
+      this._defi('figures', 1);
+      this._addGrace(clamp(pts / 900, 0.3, 0.7));
+      this.shock = { x: p.x, z: p.z, r: 0, a: 1 };
+      this.events.push({ type: 'trick', name, pts: pts * Math.min(this.chain, 4), chain: this.chain });
+    } else if (long && p.air > 0.8) {
+      this._gain(40);
+      this._addGrace(0.08);
+    }
+    if (long) {
+      this.events.push({ type: 'land', clean: true, trick: pts > 0, impact, chain: this.chain });
+      for (let i = 0; i < 14 + (pts > 0 ? 40 : 0); i++) {
+        this._spawn(p.x + rand(-0.6, 0.6), p.y + 0.2, p.z + rand(-0.6, 0.6), rand(-7, 7) + p.vx * 0.4, rand(2, 9), rand(-7, 7) + p.vz * 0.4,
+          rand(0.5, 1.2), rand(0.25, 0.6), pts > 0 && Math.random() < 0.4 ? GOLD : this._pigment(), 0.95, pts > 0 && Math.random() < 0.3 ? 1 : 0, 18, 0.6);
       }
     }
   }
 
-  // Pilote automatique de l'écran d'accueil : plonge quand le plongeon mène à une pente descendante
-  _autoDecide() {
-    const p = this.player;
-    if (p.surf) return surfSlope(p.surf, p.x + p.vx * 0.05) < -0.03;
-    if (p.vy > 3) return false;
-    let x = p.x, y = p.y, vx = p.vx, vy = p.vy;
-    const dt = 1 / 30;
-    for (let i = 0; i < 70; i++) {
-      const ox = x, oy = y;
-      vy = Math.max(vy - G * DIVE_AIR * dt, -72);
-      x += vx * dt; y += vy * dt;
-      const s = this._probe(ox, oy, x, y);
-      if (s) {
-        const sl = surfSlope(s, x);
-        const inv = 1 / Math.hypot(1, sl);
-        const align = (vx * inv + vy * sl * inv) / Math.hypot(vx, vy);
-        return sl < -0.15 && align > 0.8;
+  // S'accrocher à un rail : en vol quand on retombe dessus, ou au sol en roulant sur son départ
+  _tryRail(onGround) {
+    const p = this.rider;
+    if (p.tumble > 0 || p.railCd > 0 || (!onGround && p.vy > 3)) return false;
+    const s = -p.z;
+    for (const ch of this.chunks.values()) {
+      for (const r of ch.rails) {
+        const i = Math.round((s - r.s0) / r.ds);
+        if (i < 0 || i >= r.n - 1) continue;
+        const dx = p.x - r.pts[i * 3], dy = p.y - r.pts[i * 3 + 1], dz = p.z - r.pts[i * 3 + 2];
+        if (dx * dx + dz * dz > (onGround ? 1.7 : 2.4) || dy < (onGround ? -1.2 : -0.8) || dy > 1.3) continue;
+        // accroché : on glisse le long du coup de pinceau
+        p.rail = r; p.railT = i; p.railDist = 0;
+        p.railV = Math.max(18, Math.hypot(p.vx, p.vz));
+        p.ground = false; p.pitch = 0; p.spin = 0;
+        this.stats.rails++;
+        this._defi('rails', 1);
+        this._addGrace(0.15);
+        this.events.push({ type: 'rail' });
+        return true;
       }
     }
     return false;
   }
 
+  _stepRail(dt) {
+    const p = this.rider, r = p.rail;
+    const i = Math.floor(p.railT);
+    if (i >= r.n - 1) {
+      // bout du rail : on est relancé dans l'axe
+      p.rail = null; p.ground = false; p.air = 0; p.railCd = 0.4;
+      p.vy += 3;
+      this.events.push({ type: 'railEnd', dist: p.railDist });
+      return;
+    }
+    const a = i * 3, b = a + 3;
+    let tx = r.pts[b] - r.pts[a], ty = r.pts[b + 1] - r.pts[a + 1], tz = r.pts[b + 2] - r.pts[a + 2];
+    const L = Math.hypot(tx, ty, tz); tx /= L; ty /= L; tz /= L;
+    p.railV = clamp(p.railV - G * ty * dt * 0.9 + 4 * dt, this.grace > 0 ? GRACE_SPEED : 18, MAX_S);
+    p.railT += p.railV * dt / L;
+    const f = p.railT - i;
+    p.x = r.pts[a] + (r.pts[b] - r.pts[a]) * f;
+    p.y = r.pts[a + 1] + (r.pts[b + 1] - r.pts[a + 1]) * f;
+    p.z = r.pts[a + 2] + (r.pts[b + 2] - r.pts[a + 2]) * f;
+    p.vx = tx * p.railV; p.vy = ty * p.railV; p.vz = tz * p.railV;
+    p.yaw = Math.atan2(tx, -tz);
+    p.railDist += p.railV * dt;
+    this._gain(8 * p.railV * dt);
+    if (Math.random() < 0.6) {
+      this._spawn(p.x, p.y + 0.05, p.z, rand(-4, 4) - p.vx * 0.2, rand(1, 6), rand(-4, 4) - p.vz * 0.2, rand(0.25, 0.6), rand(0.15, 0.3), GOLD, 1.4, 1, 14, 1.0);
+    }
+  }
+
+  // Anneaux : les traverser en plein vol
+  _hoops() {
+    const p = this.rider;
+    for (const c of [Math.floor(this.s / CH), Math.floor(this.s / CH) - 1]) {
+      const ch = this.chunks.get(c);
+      if (!ch) continue;
+      for (const h of ch.hoops) {
+        if (h.done || p.z > h.z || p.z < h.z - 2.5) continue;
+        const dx = p.x - h.x, dy = p.y + 0.8 - h.y;
+        if (dx * dx + dy * dy > (h.r - 0.3) ** 2) continue;
+        h.done = true; h.t = this.time;
+        this._gain(200);
+        this._addGrace(0.2);
+        this.events.push({ type: 'hoop' });
+        for (let i = 0; i < 30; i++) {
+          const a = Math.random() * TAU;
+          this._spawn(h.x + Math.cos(a) * h.r, h.y + Math.sin(a) * h.r, h.z, Math.cos(a) * 6 + p.vx * 0.5, Math.sin(a) * 6, p.vz * 0.5, rand(0.4, 0.9), rand(0.3, 0.5), GOLD, 1.4, 1, 0, 1.5);
+        }
+      }
+    }
+  }
+
+  // Arbres et formes : on ne les traverse pas
+  _hitProps() {
+    const p = this.rider;
+    if (p.propCd > 0) return;
+    const k = Math.floor(this.s / CH);
+    for (let c = k - 1; c <= k + 1; c++) {
+      const ch = this.chunks.get(c);
+      if (!ch) continue;
+      for (const o of ch.props) {
+        const dx = p.x - o.x, dz = p.z - o.z;
+        const R = o.r + 0.45;
+        const d2 = dx * dx + dz * dz;
+        if (d2 > R * R || p.y > o.y + o.h || this.grace > 0) continue;
+        const d = Math.sqrt(d2) || 1;
+        p.x = o.x + dx / d * R; p.z = o.z + dz / d * R;
+        if (p.tumble > 0) return;
+        const sp = Math.hypot(p.vx, p.vz);
+        this._crash('arbre', 0.3);
+        p.vx += (dx >= 0 ? 1 : -1) * Math.min(7, 2 + sp * 0.2);     // on est rejeté sur le côté, pas en arrière
+        p.vz = Math.min(p.vz, -6);
+        for (let i = 0; i < 24; i++) {
+          this._spawn(o.x, p.y + rand(0.5, 3), o.z, rand(-8, 8), rand(1, 10), rand(-8, 8), rand(0.5, 1.3), rand(0.25, 0.6), o.tint, 0.95, 0, 16, 0.7);
+        }
+        return;
+      }
+    }
+  }
+
+  // Pilote automatique (écran d'accueil, essais) : suit la vallée, vise les tremplins, évite les arbres
+  _auto() {
+    const p = this.rider, s = -p.z;
+    const kNow = kickerInfo(Math.floor(s / KICK_P));
+    let targetU = 16 * Math.sin(s * 0.012);
+    this.aiJump = false;
+    if (kNow.on && kNow.lip > s && kNow.lip - s < 150) {
+      targetU = kNow.u;
+      this.aiJump = kNow.lip - s < 28 && kNow.lip - s > 0.6;
+    }
+    // un rail qui démarre devant : on s'y présente
+    if (!this.aiJump) {
+      for (let c = Math.floor(s / CH); c <= Math.floor(s / CH) + 1; c++) {
+        const chR = this.chunks.get(c);
+        if (!chR) continue;
+        for (const r of chR.rails) {
+          const ds = r.s0 - s;
+          if (ds > 4 && ds < 110 && !(kNow.on && kNow.lip > s && kNow.lip - s < ds)) { targetU = r.pts[0] - centerX(r.s0); break; }
+        }
+      }
+    }
+    // un arbre droit devant : on se décale
+    const ch = this.chunks.get(Math.floor((s + 22) / CH));
+    if (ch) {
+      for (const o of ch.props) {
+        const ds = -o.z - s;
+        if (ds < 4 || ds > 42) continue;
+        const du = (o.x - centerX(-o.z)) - (p.x - centerX(s));
+        if (Math.abs(du) < 3.2) { targetU += du > 0 ? -7 : 7; break; }
+      }
+    }
+    const ahead = 26;
+    const aim = Math.atan2(centerX(s + ahead) + targetU - p.x, ahead);
+    this.steer = p.ground ? clamp(angDiff(aim, p.yaw) * 2.4, -1, 1) : 0;
+    this.pitchIn = 0;
+    // au bord du tremplin, on se regroupe puis on saute
+    if (this.aiJump && !this.hold) { this.hold = true; }
+    else if (!this.aiJump && this.hold) { this.hold = false; this._jumpAuto(); }
+  }
+  _jumpAuto() {
+    const p = this.rider;
+    if (p.ground && p.tumble <= 0) {
+      const n = terrainNormal(p.x, p.z);
+      const power = JUMP + JUMP_CHARGE * this.charge;
+      p.vx += n[0] * power; p.vy += n[1] * power; p.vz += n[2] * power;
+      p.ground = false; p.air = 0; p.spin = 0; p.pitch = 0; p.y += 0.06;
+      this.events.push({ type: 'takeoff', power });
+    }
+    this.charge = 0;
+  }
+
   /* ------------------------------- particules ---------------------------- */
 
-  _spawn(x, y, vx, vy, life, size, col, alpha, kind, grav = 0, drag = 0, stretch = 0) {
+  _spawn(x, y, z, vx, vy, vz, life, size, col, alpha, kind, grav = 0, drag = 0) {
     const i = this.pHead;
     this.pHead = (i + 1) % MAX_PART;
-    this.pX[i] = x; this.pY[i] = y; this.pVX[i] = vx; this.pVY[i] = vy;
+    this.pX[i] = x; this.pY[i] = y; this.pZ[i] = z;
+    this.pV[i * 3] = vx; this.pV[i * 3 + 1] = vy; this.pV[i * 3 + 2] = vz;
     this.pLife[i] = life; this.pMax[i] = life; this.pSize[i] = size;
     this.pCol[i * 4] = col[0]; this.pCol[i * 4 + 1] = col[1]; this.pCol[i * 4 + 2] = col[2]; this.pCol[i * 4 + 3] = alpha;
-    this.pKind[i] = kind; this.pGrav[i] = grav; this.pDrag[i] = drag; this.pStretch[i] = stretch;
+    this.pKind[i] = kind; this.pGrav[i] = grav; this.pDrag[i] = drag;
   }
 
   _pigment() {
@@ -835,71 +1147,37 @@ export class World {
     return pal[(Math.random() * pal.length) | 0];
   }
 
-  _burst(e) {
-    if (e.type === 'takeoff') {
-      const n = 10 + Math.min(16, e.power | 0);
-      for (let i = 0; i < n; i++) {
-        const a = Math.random() * 0.9 + 0.2, sp = 4 + Math.random() * 10;
-        this._spawn(e.x, e.y + 0.4, e.speed * 0.5 + Math.cos(a) * sp, Math.sin(a) * sp + e.power * 0.4,
-          0.5 + Math.random() * 0.6, 0.22 + Math.random() * 0.2, GOLD, 1.3, 1, 6, 1.5, 0.05);
-      }
-    } else if (e.type === 'land') {
-      const n = e.perfect ? 70 : Math.min(26, 6 + e.impact * 0.9) | 0;
-      for (let i = 0; i < n; i++) {
-        const spread = (Math.random() - 0.5) * (e.perfect ? 2.6 : 1.8);
-        const sp = (e.perfect ? 9 : 4) + Math.random() * (e.perfect ? 22 : 6 + e.impact * 0.5);
-        const dx = e.nx * Math.cos(spread) - e.ny * Math.sin(spread);
-        const dy = e.nx * Math.sin(spread) + e.ny * Math.cos(spread);
-        const gold = e.perfect && Math.random() < 0.4;
-        this._spawn(e.x + (Math.random() - 0.5), e.y + 0.2, dx * sp + e.speed * 0.45, dy * sp,
-          0.6 + Math.random() * 0.9, gold ? 0.3 : 0.16 + Math.random() * 0.34,
-          gold ? GOLD : this._pigment(), gold ? 1.4 : 0.95, gold ? 1 : 0, gold ? 10 : 34, 0.6, gold ? 0.04 : 0);
-      }
-    } else if (e.type === 'collect' || e.type === 'flap' || e.type === 'bump' || e.type === 'boost' || e.type === 'pad') {
-      const golden = e.type === 'collect' || e.type === 'flap';
-      const n = e.type === 'collect' ? 9 : 18;
-      for (let i = 0; i < n; i++) {
-        const a = Math.random() * TAU, sp = 3 + Math.random() * (e.type === 'collect' ? 8 : 13);
-        this._spawn(e.x, e.y, Math.cos(a) * sp + this.player.vx * 0.5, Math.sin(a) * sp + this.player.vy * 0.3,
-          0.35 + Math.random() * 0.45, 0.2 + Math.random() * 0.16, golden ? GOLD : this._pigment(), 1.4, 1, 0, 2.5, 0.05);
-      }
-    }
-  }
-
-  _emit(dt, cam) {
-    const p = this.player, v = this.view;
+  _emit(dt) {
+    const p = this.rider;
     if (this.alive) {
-      // poussière d'or et embruns de pigment dans le sillage ; la grâce les décuple
-      this.emitAcc += dt * (10 + v.speed * (p.surf ? 1.6 : 0.7)) * (this.grace > 0 ? 2.2 : 1);
+      const sp = this.speed;
+      // gerbe de pigment : plus on taille la courbe, plus elle est haute
+      const spray = p.ground ? (6 + sp * 0.9 + this.slip * 14) : p.rail ? 0 : 6;
+      this.emitAcc += dt * spray * (this.grace > 0 ? 1.8 : 1);
+      const sx = Math.cos(p.yaw), sz = Math.sin(p.yaw);                 // côté de la planche
       while (this.emitAcc >= 1) {
         this.emitAcc -= 1;
-        if (p.surf && Math.random() < 0.6 && this.grace <= 0) {
-          this._spawn(v.x - Math.random() * 0.6, v.y + 0.1, p.vx * (0.25 + Math.random() * 0.3), 2 + Math.random() * (3 + v.speed * 0.16),
-            0.4 + Math.random() * 0.5, 0.1 + Math.random() * 0.2, this._pigment(), 0.9, 0, 30, 0.5);
+        if (p.ground) {
+          const side = (Math.random() < 0.5 ? -1 : 1) * (this.steer !== 0 ? -Math.sign(this.steer) : 1);
+          const k = 2 + this.slip * 1.6 + Math.random() * 3;
+          this._spawn(p.x + rand(-0.3, 0.3), p.y + 0.1, p.z + rand(-0.3, 0.3),
+            p.vx * 0.35 + sx * side * k, 1.5 + Math.random() * (2 + this.slip * 1.5 + sp * 0.06), p.vz * 0.35 + sz * side * k,
+            rand(0.4, 1.0), rand(0.16, 0.4), this.grace > 0 ? GOLD : this._pigment(), 0.9, this.grace > 0 ? 1 : 0, 16, 0.8);
         } else {
-          this._spawn(v.cx - Math.cos(this.angle) * 0.8 + (Math.random() - 0.5) * 0.5, v.cy - Math.sin(this.angle) * 0.8 + (Math.random() - 0.5) * 0.5,
-            p.vx * 0.35, p.vy * 0.35 + (Math.random() - 0.3) * 2, 0.5 + Math.random() * 0.7, 0.12 + Math.random() * 0.14, GOLD, 1.0, 1, -1.5, 1.2);
+          this._spawn(p.x + rand(-0.3, 0.3), p.y + 0.5, p.z + rand(-0.3, 0.3), p.vx * 0.4, p.vy * 0.4 + rand(-1, 1), p.vz * 0.4,
+            rand(0.4, 0.9), rand(0.2, 0.34), GOLD, 1.0, 1, -1, 1.2);
         }
       }
     }
-    // atmosphère propre au tableau : pollens, feuilles, pétales, embruns, paillettes
+    // atmosphère du tableau, semée devant soi
     const amb = tableau(this.tabIndex).ambient;
-    const k = cam.viewH / cam.baseH;
-    this.moteAcc += dt * amb.rate;
+    this.moteAcc += dt * amb.rate * 3;
     while (this.moteAcc >= 1) {
       this.moteAcc -= 1;
       const col = amb.colors ? amb.colors[(Math.random() * amb.colors.length) | 0] : this._pigment();
-      this._spawn(cam.x + (Math.random() * 2 - 0.6) * cam.halfW, cam.y + (Math.random() * 2 - 0.8) * cam.viewH,
-        rand(amb.vx[0], amb.vx[1]), rand(amb.vy[0], amb.vy[1]), rand(amb.life[0], amb.life[1]),
-        rand(amb.size[0], amb.size[1]) * k, col, amb.alpha, amb.kind, amb.grav, amb.drag);
-    }
-    // éclats lumineux des courants ascendants
-    this.sparkAcc += dt * this.altF * 34;
-    while (this.sparkAcc >= 1) {
-      this.sparkAcc -= 1;
-      this._spawn(cam.x + (Math.random() * 2 - 0.7) * cam.halfW, cam.y + (Math.random() * 2 - 1) * cam.viewH,
-        p.vx * 0.2, 8 + Math.random() * 14, 0.9 + Math.random() * 1.1,
-        (0.16 + Math.random() * 0.2) * k, [1.0, 0.92, 0.7], 1.2, 1, -3, 0.3, 0.09);
+      this._spawn(p.x + rand(-50, 50), p.y + rand(-6, 24), p.z - rand(35, 190),
+        rand(amb.vx[0], amb.vx[1]), rand(amb.vy[0], amb.vy[1]), rand(-1, 1), rand(amb.life[0], amb.life[1]) + 1.5,
+        rand(amb.size[0], amb.size[1]) * 1.5, col, amb.alpha * 0.8, amb.kind, amb.grav, amb.drag);
     }
   }
 
@@ -907,251 +1185,83 @@ export class World {
     for (let i = 0; i < MAX_PART; i++) {
       if (this.pLife[i] <= 0) continue;
       this.pLife[i] -= dt;
-      const dr = Math.max(0, 1 - this.pDrag[i] * dt);
-      this.pVX[i] *= dr;
-      this.pVY[i] = this.pVY[i] * dr - this.pGrav[i] * dt;
-      this.pX[i] += this.pVX[i] * dt;
-      this.pY[i] += this.pVY[i] * dt;
-    }
-  }
-
-  /* ---------------- génération : rubans, lucioles, objets ---------------- */
-
-  _genChunk(c) {
-    const orbs = [], ribbons = [], gadgets = [];
-    const rng = mulberry32(c * 7919 + 13);
-    const x0 = c * CHUNK;
-    const tab = tableau(tableauIndex(x0 + CHUNK * 0.5));
-    const has = (t) => tab.regles.find((r) => r.t === t);
-    const orb = (x, y, kind) => orbs.push({ x, y, kind, seed: rng(), got: false, pull: 0 });
-    const gadget = (type, x, y, extra) => gadgets.push({
-      type, x, y, r: 2.4, reach: 4, seed: rng(), cd: 0, flash: 0, dead: false, seen: -9, skin: 0, ...extra,
-    });
-    const top = (x) => ampAt(x) * 0.75;
-
-    // rubans suspendus, par étages de plus en plus hauts
-    if (c > 0) {
-      const tiers = [[5, 4, 0.9], [13, 7, 0.8], [26, 10, 0.7], [45, 14, 0.55], [70, 18, 0.4]];
-      for (let t = 0; t < tiers.length; t++) {
-        const [base, span, prob] = tiers[t];
-        if (rng() > prob) continue;
-        const xs = x0 + rng() * CHUNK * 0.6;
-        const r = makeRibbon(rng, xs, top(xs) + base + rng() * span, t);
-        ribbons.push(r);
-        // perles de lumière le long du ruban
-        if (rng() < 0.8) {
-          for (let x = r.x0 + r.L * 0.12; x < r.x0 + r.L * 0.9; x += 3.6) orb(x, r.f(x) + 1.4, t >= 3 ? 1 : 0);
-        }
-      }
-    }
-
-    const padRule = has('pad');
-    let s0 = terrainSlope(x0);
-    for (let x = x0; x < x0 + CHUNK; x += 1) {
-      const s1 = terrainSlope(x + 1);
-      if (x > 70 && s0 > 0 && s1 <= 0) {
-        // crête : arche de lumière le long d'une trajectoire d'envol
-        const xc = x + s0 / (s0 - s1), hc = terrainH(xc);
-        if (hc > 0.8 && rng() < 0.6) {
-          const vx = 24 + rng() * 10, vy = 15 + rng() * 10;
-          for (let i = 0; i < 6; i++) {
-            const t = (i + 1) * 0.22;
-            const ox = xc + vx * t, oy = hc + 1.6 + vy * t - 0.5 * G * 0.47 * t * t;
-            if (oy > terrainH(ox) + 1.5) orb(ox, oy, 0);
-          }
-        }
-      } else if (x > 70 && s0 < 0 && s1 >= 0) {
-        const xt = x + s0 / (s0 - s1);
-        if (padRule && rng() < 0.7) {
-          // fleur-trampoline au creux de la vague, couronnée de lumières
-          gadget('pad', xt, terrainH(xt), { skin: padRule.skin, reach: 3 });
-          for (let i = 0; i < 4; i++) orb(xt + 4 + i * 3.2, terrainH(xt) + 9 + i * 3.4 - i * i * 0.5, 0);
-        } else if (rng() < 0.4) {
-          // creux : perles posées sur l'eau
-          for (let i = 0; i < 4; i++) {
-            const ox = xt + (i - 1.5) * 2.2;
-            orb(ox, terrainH(ox) + 1.3, 0);
-          }
-        }
-      }
-      s0 = s1;
-    }
-
-    // objets flottants selon les règles du peintre
-    if (c > 0) {
-      for (const rule of tab.regles) {
-        if (rule.t === 'bumper') {
-          const n = 2 + ((rng() * 2) | 0);
-          for (let i = 0; i < n; i++) {
-            const x = x0 + (i + 0.2 + rng() * 0.6) * CHUNK / n;
-            const r = 2.1 + rng() * 1.1;
-            gadget('bumper', x, top(x) + 7 + rng() * 26, { r, reach: r + 1.5, skin: rule.skin, up: !!rule.up, note: (rng() * 8) | 0 });
-          }
-        } else if (rule.t === 'swirl') {
-          if (rng() < 0.85) {
-            const x = x0 + rng() * CHUNK, r = 8 + rng() * 3.5;
-            gadget('swirl', x, top(x) + 15 + rng() * 26, { r, reach: r });
-          }
-        } else if (rule.t === 'shaft') {
-          if (rng() < 0.8) {
-            const x = x0 + rng() * CHUNK;
-            gadget('shaft', x, 34, { w: 3.6, top: 74, reach: 3.6 });
-          }
-        } else if (rule.t === 'boost') {
-          const n = 1 + ((rng() * 2) | 0);
-          for (let i = 0; i < n; i++) {
-            const x = x0 + (i + 0.2 + rng() * 0.6) * CHUNK / n;
-            gadget('boost', x, top(x) + 4 + rng() * 24, { r: 2.3, reach: 3.2, ang: -0.05 + rng() * 0.6 });
-          }
-        } else if (rule.t === 'blot') {
-          const n = 1 + ((rng() * 2.4) | 0);
-          for (let i = 0; i < n; i++) {
-            const x = x0 + (i + 0.2 + rng() * 0.6) * CHUNK / n;
-            const r = 1.7 + rng() * 0.9;
-            gadget('blot', x, top(x) + 5 + rng() * 24, { r, reach: r + 1 });
-          }
-        }
-      }
-    }
-    return { orbs, ribbons, gadgets };
-  }
-
-  _updateChunks() {
-    const x = this.view.x;
-    const c0 = Math.max(0, Math.floor((x - 280) / CHUNK)), c1 = Math.floor((x + 480) / CHUNK);
-    let changed = false;
-    for (let c = c0; c <= c1; c++) {
-      if (!this.chunks.has(c)) { this.chunks.set(c, this._genChunk(c)); changed = true; }
-    }
-    for (const c of this.chunks.keys()) {
-      if (c < c0 || c > c1) { this.chunks.delete(c); changed = true; }
-    }
-    if (changed) {
-      this.ribbons = [];
-      this.gadgets = [];
-      for (const ch of this.chunks.values()) {
-        this.ribbons.push(...ch.ribbons);
-        this.gadgets.push(...ch.gadgets);
-      }
-      // ne jamais perdre le ruban sur lequel on glisse
-      const s = this.player.surf;
-      if (s && !s.isGround && !this.ribbons.includes(s)) this.ribbons.push(s);
+      const dr = Math.max(0, 1 - this.pDrag[i] * dt), k = i * 3;
+      this.pV[k] *= dr; this.pV[k + 1] = this.pV[k + 1] * dr - this.pGrav[i] * dt; this.pV[k + 2] *= dr;
+      this.pX[i] += this.pV[k] * dt; this.pY[i] += this.pV[k + 1] * dt; this.pZ[i] += this.pV[k + 2] * dt;
     }
   }
 
   _updateOrbs(dt) {
-    const v = this.view;
     if (!this.alive) return;
-    for (const ch of this.chunks.values()) {
+    const p = this.rider;
+    const k = Math.floor(this.s / CH);
+    const sp = this.speed;
+    for (let c = k - 1; c <= k + 1; c++) {
+      const ch = this.chunks.get(c);
+      if (!ch) continue;
       for (const o of ch.orbs) {
         if (o.got) continue;
-        const dx = v.cx - o.x, dy = v.cy - o.y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 < 30 || o.pull > 0) {
-          // aimantation : la lumière vient à l'esprit
-          o.pull += dt * 3;
+        const dx = p.x - o.x, dy = p.y + 0.8 - o.y, dz = p.z - o.z;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < 42 || o.pull > 0) {
+          o.pull += dt * 3;                                   // la lumière vient à l'esprit
           const d = Math.sqrt(d2) + 1e-6;
-          const sp = Math.min((8 + v.speed) * o.pull * 2.2 * dt, d);
-          o.x += dx / d * sp;
-          o.y += dy / d * sp;
+          const m = Math.min((10 + sp) * o.pull * 2.4 * dt, d);
+          o.x += dx / d * m; o.y += dy / d * m; o.z += dz / d * m;
         }
-        if (d2 < 2.4) {
-          o.got = true;
-          this._collect(o);
-        }
-      }
-    }
-  }
-
-  // Une lumière : rayonnement, charge d'aile, et à terme une vie
-  _collect(o) {
-    const n = o.kind === 1 ? 2 : 1;
-    this.radiance = Math.min(1, this.radiance + 0.02 * n);
-    this.events.push({ type: 'collect', x: o.x, y: o.y, kind: o.kind });
-    if (!this.playing) return;
-    this.stats.lights += n;
-    this._gain(10 * n);
-    this._defi('lumieres', n);
-    if (this.wings < MAX_WINGS) {
-      this.wingLights += n;
-      if (this.wingLights >= WING_COST) {
-        this.wingLights = 0;
-        this.wings++;
-        this.events.push({ type: 'wing' });
-      }
-    }
-    if (this.mode === 'survie') {
-      this.lifeLights = Math.min(this.lifeGoal, this.lifeLights + n);
-      if (this.lifeLights >= this.lifeGoal && this.lives < this.maxLives) {
-        this.lives++;
-        this.lifeLights = 0;
-        this.lifeGoal += 30;
-        this.events.push({ type: 'life', lives: this.lives });
+        if (d2 < 3.2) { o.got = true; this._collect(o); }
       }
     }
   }
 
   /* ------------------------------ mise à jour ---------------------------- */
 
-  update(dt, cam) {
+  update(dt) {
     this.time += dt;
-    const p = this.player, v = this.view;
-    this.catapulte = tableau(this.tabIndex).regles.some((r) => r.t === 'catapulte');
+    const p = this.rider;
 
     if (this.alive) {
-      this.hold = this.autopilot ? this._autoDecide() : this.inputHold;
+      if (this.autopilot) this._auto(); else this.hold = this.inputHold;
       this.acc += dt;
       let n = 0;
       while (this.acc >= STEP && n < 12 && this.alive) { this._step(STEP); this.acc -= STEP; n++; }
       if (n === 12) this.acc = 0;
-    } else {
-      this.hold = false;
     }
-
-    // état visuel interpolé entre deux pas de simulation
-    const a = this.alive ? this.acc / STEP : 1;
-    v.x = lerp(p.px, p.x, a);
-    v.y = lerp(p.py, p.y, a);
-    v.vx = p.vx; v.vy = p.vy;
-    v.speed = Math.hypot(p.vx, p.vy);
-    v.ground = !!p.surf;
-    v.alt = v.y - terrainH(v.x);
-    this.angle += (Math.atan2(p.vy, p.vx) - this.angle) * damp(16, dt);
-    v.angle = this.angle;
-    v.cx = v.x - Math.sin(this.angle) * 0.6;
-    v.cy = v.y + Math.cos(this.angle) * 0.6;
 
     this._updateChunks();
     this._updateOrbs(dt);
     this._rules(dt);
-    for (const e of this.events) {
-      this._burst(e);
-      if (e.type === 'land') this.squash = e.perfect ? 1 : Math.min(0.8, e.impact * 0.05);
-    }
-    this._emit(dt, cam);
+    this._emit(dt);
     this._updateParticles(dt);
-    for (const g of this.gadgets) {
-      if (g.cd > 0) g.cd -= dt;
-      g.flash *= Math.exp(-dt * 6);
-    }
 
-    this.flapT *= Math.exp(-dt * 5);
-    this.wing += ((p.surf ? 0 : this.hold ? 0.22 : 1) - this.wing) * damp(9, dt);
-    this.dive += ((this.hold ? 1 : 0) - this.dive) * damp(12, dt);
-    this.squash *= Math.exp(-dt * 7);
-    this.fever += (smoothstep(50, 68, v.speed) - this.fever) * damp(2.5, dt);
-    this.altF += (smoothstep(30, 95, v.y) - this.altF) * damp(2, dt);
+    const sp = this.speed;
+    this.stats.maxSpeed = Math.max(this.stats.maxSpeed, sp);
+    this.fever += (smoothstep(46, 58, sp) - this.fever) * damp(2.5, dt);
     this.radiance = Math.max(0, this.radiance - dt * 0.004);
+    this.shock.r += 42 * dt;
+    this.shock.a *= Math.exp(-dt * 1.6);
+    p.lean += ((p.ground ? -this.steer * Math.min(1, sp / 22) * 0.55 : 0) - p.lean) * damp(8, dt);
 
-    // mémoire du sillage
-    const lx = this.trailX[0], ly = this.trailY[0];
-    if (this.alive && (this.trailN === 0 || (v.cx - lx) ** 2 + (v.cy - ly) ** 2 > 0.1)) {
-      this.trailX.copyWithin(1, 0, TRAIL_MAX - 1);
-      this.trailY.copyWithin(1, 0, TRAIL_MAX - 1);
-      this.trailX[0] = v.cx; this.trailY[0] = v.cy;
-      this.trailN = Math.min(TRAIL_MAX, this.trailN + 1);
+    // normale lissée sous la planche (à plat en vol)
+    const tn = p.ground ? terrainNormal(p.x, p.z) : [0, 1, 0];
+    const kN = damp(p.ground ? 14 : 3, dt);
+    for (let i = 0; i < 3; i++) this.upN[i] += (tn[i] - this.upN[i]) * kN;
+
+    // mémoire du sillage : la planche-pinceau peint la pente
+    if (this.alive) {
+      const T = this.trail;
+      const moved = this.trailN === 0 || Math.hypot(p.x - T[0], p.y - T[1], p.z - T[2]) > 0.55;
+      if (moved) {
+        T.copyWithin(6, 0, (TRAIL_MAX - 1) * 6);
+        const up = this.upN;
+        let sx = p.vy * up[2] - p.vz * up[1], sy = p.vz * up[0] - p.vx * up[2], sz = p.vx * up[1] - p.vy * up[0];
+        const sl = Math.hypot(sx, sy, sz) || 1;
+        T[0] = p.x + up[0] * 0.07; T[1] = p.y + up[1] * 0.07; T[2] = p.z + up[2] * 0.07;
+        T[3] = sx / sl; T[4] = sy / sl; T[5] = sz / sl;
+        this.trailN = Math.min(TRAIL_MAX, this.trailN + 1);
+      }
     }
-    // on rend les événements de ce pas ; ceux émis d'ici le prochain pas (entrées) s'y ajouteront
+
     const out = this.events;
     this.events = this._spare;
     this.events.length = 0;
@@ -1159,273 +1269,212 @@ export class World {
     return out;
   }
 
-  // Règles au long cours : voyage, score, grâce, le Blanc
   _rules(dt) {
-    const p = this.player;
+    const p = this.rider, s = this.s;
     if (!this.alive) {
-      this.blancX += 260 * dt;          // le Blanc balaie toute la toile
+      this.blancS += 420 * dt;                              // le Blanc balaie tout
       return;
     }
     if (this.invuln > 0) this.invuln -= dt;
 
-    // franchissement d'un cadre : nouveau tableau, nouveaux défis
-    const ti = tableauIndex(p.x);
+    const ti = tableauIndex(s);
     if (ti > this.tabIndex) {
       this.tabIndex = ti;
       this.defis = makeDefis(ti);
       if (this.playing) {
         this._gain(250);
-        this.blancX = Math.min(this.blancX, p.x - 80);     // chaque toile conquise offre un répit
+        this.blancS = Math.min(this.blancS, s - 140);
       }
       this.events.push({ type: 'gate', index: ti });
     }
 
-    if (this.playing) {
-      this.score += Math.max(0, p.x - this.lastX) * (this.grace > 0 ? 2 : 1);
-      this.stats.maxAlt = Math.max(this.stats.maxAlt, p.y);
-      this._defi('altitude', p.y, true);
-    }
-    this.lastX = p.x;
+    if (this.playing) this.score += Math.max(0, s - this.lastS) * (this.grace > 0 ? 2 : 1);
+    this.lastS = s;
 
     if (this.grace > 0) {
       this.grace -= dt;
-      if (this.grace <= 0) {
-        this.grace = 0;
-        this.graceMeter = 0;
-        this.chain = 0;
-        this.events.push({ type: 'graceEnd' });
-      }
+      if (this.grace <= 0) { this.grace = 0; this.graceMeter = 0; this.chain = 0; this.events.push({ type: 'graceEnd' }); }
     } else if (this.graceMeter > 0) {
       this.graceMeter = Math.max(0, this.graceMeter - dt * 0.012);
     }
 
-    // le Blanc : la toile vierge remonte derrière l'esprit et ronge la peinture
+    // le Blanc : une avalanche de toile vierge dévale derrière l'esprit
     if (this.mode === 'survie' && this.playing) {
-      const speed = Math.min(31, 17 + 1.1 * this.tabIndex) * (this.grace > 0 ? 0.5 : 1);
-      this.blancX = Math.max(this.blancX + speed * dt, p.x - BLANC_MAX);
-      if (this.blancX >= p.x - 1) {
+      const v = Math.min(44, 27 + 1.3 * this.tabIndex) * (this.grace > 0 ? 0.6 : 1);
+      this.blancS = Math.max(this.blancS + v * dt, s - BLANC_MAX);
+      if (this.blancS >= s - 2) {
         if (this.invuln <= 0 && this.grace <= 0) {
           this._hurt('blanc');
-          this.blancX = p.x - 55;
-          if (p.surf) p.s = Math.max(p.s, 30); else p.vx = Math.max(p.vx, 30);
+          this.blancS = s - 90;
+          const h = Math.hypot(p.vx, p.vz) || 1;
+          if (h < 30) { p.vx *= 30 / h; p.vz *= 30 / h; }
         } else {
-          this.blancX = p.x - 14;
+          this.blancS = s - 25;
         }
       }
     } else {
-      this.blancX = p.x - BLANC_START;
+      this.blancS = s - BLANC_START;
     }
   }
 
-  /* ------------------- synchronisation GPU (relatif caméra) -------------- */
+  /* ------------------- synchronisation GPU (relatif à l'origine) --------- */
 
-  sync(cam, audio) {
-    const u = this.uniforms, v = this.view;
-    const R = Math.hypot(cam.halfW, cam.viewH) * 1.03 + 3;
+  sync(camPos, audio) {
+    const u = this.uniforms, p = this.rider;
+    const O = this.origin;
+    O.set(0, Math.round(p.y / 64) * 64, Math.round(p.z / 256) * 256);
+    u.uOriginW.value.copy(O);
+    u.uCam.value.copy(camPos);
+    u.uRider.value.set(p.x, p.y, p.z);
 
-    // frontière entre le tableau de gauche (A) et celui de droite (B)
-    const iA = Math.max(0, Math.floor((cam.x - R) / TABLEAU_LEN));
-    const seam = (iA + 1) * TABLEAU_LEN - cam.x;
+    // cadre-portail : le prochain changement de tableau, vu depuis la caméra
+    const camS = -camPos.z;
+    const iA = Math.max(0, Math.floor(camS / TABLEAU_LEN));
+    const seamS = (iA + 1) * TABLEAU_LEN;
     const A = tableau(iA), B = tableau(iA + 1);
-    u.uStyleA.value = A.style;
-    u.uStyleB.value = B.style;
-    u.uSeedA.value = A.seed;
-    u.uSeedB.value = B.seed;
-    u.uSeam.value = seam;
-    u.uSeamOn.value = seam < R + 6 ? 1 : 0;
-    u.uProgA.value = clamp((cam.x - iA * TABLEAU_LEN) / TABLEAU_LEN, 0, 1);
+    const near = seamS - camS < CH * AHEAD;
+    u.uStyleA.value = A.style; u.uStyleB.value = B.style;
+    u.uSeedA.value = A.seed; u.uSeedB.value = B.seed;
+    u.uSeamOn.value = near ? 1 : 0; u.uSeamOn3.value = near ? 1 : 0;
+    u.uSeamZ.value = -seamS;
+    u.uProgA.value = clamp((camS - iA * TABLEAU_LEN) / TABLEAU_LEN, 0, 1);
+    u.uHazeA.value.set(...A.brume); u.uHazeB.value.set(...B.brume);
+    const fx = centerX(seamS), fy = baseY(seamS);
+    u.uPortal.value.set(fx, fy - 12, -seamS, this.frameSize.W);
+    u.uPortalTop.value = fy + this.frameSize.top;
+    this.frame.visible = near;
+    this.frame.position.set(fx - O.x, fy - O.y, -seamS - O.z);
 
     u.uTime.value = this.time;
-    u.uCamTex.value.set(cam.x % 65536, cam.y);
-    u.uHalfH.value = cam.viewH;
-    u.uBaseH.value = cam.baseH;
-    u.uAspect.value = cam.aspect;
     u.uFever.value = this.fever;
     u.uGrace.value += ((this.grace > 0 ? 1 : 0) - u.uGrace.value) * 0.12;
-    u.uAlt.value = this.altF;
     u.uBands.value.set(audio.bands[0], audio.bands[1], audio.bands[2]);
     u.uPulse.value = audio.pulse;
-    u.uPlayer.value.set(v.cx - cam.x, v.cy - cam.y);
-    u.uSpeed.value = v.speed;
-    u.uAmp.value = ampAt(v.x) * 0.7;
+    u.uSpeed.value = this.speed;
     u.uRadiance.value = this.radiance;
-    this.skyMat.uniforms.uCover.value = R;
+    u.uBlancOn.value = this.blancOn && !this.autopilot ? 1 : 0;
+    u.uBlancZ.value = -this.blancS;
+    u.uBlancSky.value = this.alive ? 0 : clamp((this.blancS - this.s) / 260, 0, 1);
+    u.uShock3.value.set(this.shock.x, this.shock.z, this.shock.r, this.shock.a);
+    const sc = tableau(this.tabIndex).shock;
+    u.uShockCol3.value.set(sc[0], sc[1], sc[2]);
 
-    this.frame.visible = seam < R + 6;
-    this.frame.position.set(seam, 0, 0);
-    this.frame.scale.set(3.6 * Math.pow(cam.viewH / cam.baseH, 0.6), 2 * R, 1);
-
-    this._syncTerrain(cam, R);
-    this._syncRibbons(cam, R);
-    this._syncSpirit(cam);
-    this._syncTrail(cam);
-    this._syncInstances(cam);
-  }
-
-  _syncTerrain(cam, R) {
-    const n = TERR_N, hs = this.terrH;
-    const x0 = cam.x - R, dx = 2 * R / (n - 1);
-    for (let i = 0; i < n + 2; i++) hs[i] = terrainH(x0 + (i - 1) * dx);
-    const pos = this.terrPos, dat = this.terrData;
-    for (let i = 0; i < n; i++) {
-      const h = hs[i + 1];
-      const sl = (hs[i + 2] - hs[i]) / (2 * dx);
-      const xr = x0 + i * dx - cam.x, yr = h - cam.y;
-      const yb = Math.min(-R - 2, yr - 2);
-      const k = i * 6;
-      pos[k] = xr; pos[k + 1] = yr + TERR_MARGIN; pos[k + 2] = 0;
-      pos[k + 3] = xr; pos[k + 4] = yb; pos[k + 5] = 0;
-      dat[k] = -TERR_MARGIN; dat[k + 1] = sl; dat[k + 2] = h;
-      dat[k + 3] = yr - yb; dat[k + 4] = sl; dat[k + 5] = h;
-    }
-    this.terrPosAttr.needsUpdate = true;
-    this.terrDataAttr.needsUpdate = true;
-  }
-
-  _syncRibbons(cam, R) {
-    const pos = this.rbPos, dat = this.rbData;
-    let n = 0;
-    const thick = Math.pow(cam.viewH / cam.baseH, 0.7);     // le trait s'épaissit en dézoom
-    for (const r of this.ribbons) {
-      if (n >= RIB_VIS) break;
-      if (r.x1 < cam.x - R || r.x0 > cam.x + R) continue;
-      const base = n * (RIB_SEG + 1) * 2;
-      for (let j = 0; j <= RIB_SEG; j++) {
-        const t = j / RIB_SEG;
-        const x = r.x0 + r.L * t;
-        const top = r.f(x) - cam.y;
-        const th = Math.max(0.03, r.th * thick * Math.pow(Math.sin(Math.PI * t), 0.4));
-        const k = (base + j * 2) * 3, m = (base + j * 2) * 4;
-        pos[k] = x - cam.x; pos[k + 1] = top + RIB_TOP; pos[k + 2] = 0;
-        pos[k + 3] = x - cam.x; pos[k + 4] = top - th; pos[k + 5] = 0;
-        dat[m] = t; dat[m + 1] = -RIB_TOP; dat[m + 2] = th; dat[m + 3] = r.seed;
-        dat[m + 4] = t; dat[m + 5] = th; dat[m + 6] = th; dat[m + 7] = r.seed;
+    for (const ch of this.chunks.values()) {
+      ch.mesh.position.subVectors(ch.origin, O);
+      for (const r of ch.rails) r.mesh.position.subVectors(r.mesh.userData.origin, O);
+      for (const h of ch.hoops) {
+        h.mesh.position.set(h.x - O.x, h.y - O.y, h.z - O.z);
+        h.mesh.scale.setScalar(h.done ? 1.25 : 1);
+        h.mesh.visible = !h.done || this.time - h.t < 0.25;
       }
-      n++;
     }
-    this.rbPosAttr.needsUpdate = true;
-    this.rbDataAttr.needsUpdate = true;
-    this.rbGeo.setDrawRange(0, n * RIB_SEG * 6);
+    for (const name in this.props) this.props[name].position.subVectors(this.propAnchor, O);
+
+    this._syncRider();
+    this._syncTrail(camPos);
+    this._syncPoints();
   }
 
-  _syncSpirit(cam) {
-    const v = this.view, su = this.spiritUniforms;
-    this.spirit.position.set(v.cx - cam.x, v.cy - cam.y, 0);
-    this.spirit.rotation.z = this.angle;
-    this.spirit.scale.setScalar(1.6 * Math.pow(cam.viewH / cam.baseH, 0.6));   // lisible en dézoom
-    su.uWing.value = Math.min(1.5, this.wing + this.flapT * 0.9);
-    su.uDive.value = this.dive;
-    su.uSquash.value = this.squash;
-    su.uGhost.value = this.invuln > 0 && this.alive ? 1 : 0;
-  }
+  _syncRider() {
+    const p = this.rider, O = this.origin, g = this.riderGroup;
+    g.position.set(p.x - O.x, p.y - O.y, p.z - O.z);
+    const up = _v1.set(this.upN[0], this.upN[1], this.upN[2]).normalize();
+    const f = _v2.set(Math.sin(p.yaw), 0, -Math.cos(p.yaw));
+    f.addScaledVector(up, -f.dot(up)).normalize();
+    const zA = _v3.copy(f).negate();
+    const xA = _v4.crossVectors(up, zA).normalize();
+    _m.makeBasis(xA, up, zA);
+    g.quaternion.setFromRotationMatrix(_m);
+    const tumble = p.tumble > 0 ? (0.9 - p.tumble) * 14 : 0;
+    g.quaternion.multiply(_q.setFromAxisAngle(_X, -p.pitch - tumble));
+    g.quaternion.multiply(_q.setFromAxisAngle(_Z, p.lean));
+    // regroupé : le corps s'abaisse ; en vol, les bras s'ouvrent
+    const crouch = (this.hold && (p.ground || p.rail) ? 0.30 + 0.12 * this.charge : 0) + (p.tumble > 0 ? 0.3 : 0);
+    this.riderBody.scale.y += ((1 - crouch) - this.riderBody.scale.y) * 0.3;
+    // bras : ils s'ouvrent en vol, se referment regroupé, et battent pendant la chute
+    const wave = p.tumble > 0 ? Math.sin(this.time * 22) * 0.9 : 0;
+    const lift = (p.ground || p.rail ? 0 : 0.55) - crouch * 0.8 + wave;
+    this.armF.rotation.z += (lift - this.armF.rotation.z) * 0.2;
+    this.armB.rotation.z += (-lift - this.armB.rotation.z) * 0.2;
 
-  _syncTrail(cam) {
-    const v = this.view;
-    this.trailMesh.visible = this.alive;
-    const boost = this.grace > 0 ? 1 : this.radiance;
-    const n = Math.min(this.trailN, Math.floor(26 + 70 * boost));
-    if (n < 3) { this.ribGeo.setDrawRange(0, 0); return; }
-    const pos = this.ribPos, uv = this.ribUV;
-    const ca = Math.cos(this.angle), sa = Math.sin(this.angle);
-    const width = (0.32 + 0.12 * boost) * Math.pow(cam.viewH / cam.baseH, 0.6);
-    const t = this.time;
-    // le ruban part de la queue de l'esprit puis suit sa mémoire, en ondulant
-    const px = (i) => (i === 0 ? v.cx - ca * 0.85 : this.trailX[i]);
-    const py = (i) => {
-      const uu = i / (n - 1);
-      return (i === 0 ? v.cy - sa * 0.85 : this.trailY[i]) + Math.sin(uu * 9 - t * 5) * 0.24 * uu;
-    };
-    for (let i = 0; i < n; i++) {
-      const uu = i / (n - 1);
-      const x = px(i), y = py(i);
-      const i0 = Math.max(i - 1, 0), i1 = Math.min(i + 1, n - 1);
-      let tx = px(i0) - px(i1), ty = py(i0) - py(i1);
-      const tl = Math.hypot(tx, ty) || 1;
-      tx /= tl; ty /= tl;
-      const w = width * Math.pow(1 - uu, 0.7) * (0.5 + 0.5 * Math.min(1, uu * 6));
+    // cape : s'allonge et ondule avec la vitesse
+    const sp = this.speed, C = this.capePos, n = this.capeSeg, t = this.time;
+    const len = 0.55 + Math.min(1.9, sp * 0.036);
+    for (let i = 0; i <= n; i++) {
+      const u = i / n;
+      const half = 0.19 * (1 - 0.55 * u);
+      const z = 0.08 + u * len;
+      const y = 1.36 - 0.34 * u * u - 0.10 * u + Math.sin(u * 7 - t * (6 + sp * 0.12)) * 0.11 * u;
+      const x = -0.02 + Math.sin(u * 5 - t * 4.3) * 0.08 * u - p.lean * 0.6 * u;
       const k = i * 6;
-      pos[k] = x - cam.x - ty * w; pos[k + 1] = y - cam.y + tx * w; pos[k + 2] = 0;
-      pos[k + 3] = x - cam.x + ty * w; pos[k + 4] = y - cam.y - tx * w; pos[k + 5] = 0;
+      C[k] = x - half; C[k + 1] = y; C[k + 2] = z;
+      C[k + 3] = x + half; C[k + 4] = y - 0.02; C[k + 5] = z;
+    }
+    this.capeAttr.needsUpdate = true;
+    for (const m of this.riderMats) {
+      m.uniforms.uGhost.value = this.invuln > 0 && this.alive ? 1 : 0;
+      m.uniforms.uGlow.value = this.grace > 0 ? 1 : this.radiance * 0.5;
+    }
+  }
+
+  _syncTrail() {
+    const O = this.origin, T = this.trail;
+    this.trailMesh.visible = this.alive;
+    const n = this.trailN;
+    if (n < 3) { this.trGeo.setDrawRange(0, 0); return; }
+    const pos = this.trPos, uv = this.trUV;
+    const width = 0.13 + 0.10 * (this.grace > 0 ? 1 : this.radiance);
+    for (let i = 0; i < n; i++) {
+      const uu = i / (n - 1), k = i * 6;
+      const w = width * (0.35 + 0.65 * Math.min(1, uu * 8)) * Math.pow(1 - uu, 0.4);
+      const x = T[k] - O.x, y = T[k + 1] - O.y, z = T[k + 2] - O.z;
+      pos[k] = x - T[k + 3] * w; pos[k + 1] = y - T[k + 4] * w; pos[k + 2] = z - T[k + 5] * w;
+      pos[k + 3] = x + T[k + 3] * w; pos[k + 4] = y + T[k + 4] * w; pos[k + 5] = z + T[k + 5] * w;
       const m = i * 4;
       uv[m] = uu; uv[m + 1] = 1; uv[m + 2] = uu; uv[m + 3] = -1;
     }
-    this.ribPosAttr.needsUpdate = true;
-    this.ribUVAttr.needsUpdate = true;
-    this.ribGeo.setDrawRange(0, (n - 1) * 6);
+    this.trPosAttr.needsUpdate = true;
+    this.trUVAttr.needsUpdate = true;
+    this.trGeo.setDrawRange(0, (n - 1) * 6);
   }
 
-  _syncInstances(cam) {
-    const iPos = this.iPos, iSize = this.iSize, iCol = this.iColor, iKind = this.iKind;
-    const t = this.time;
+  _syncPoints() {
+    const O = this.origin, t = this.time;
+    // lucioles
     let n = 0;
-    const zoom = Math.sqrt(cam.viewH / cam.baseH);   // les lucioles restent lisibles en dézoom
-    const mx = cam.halfW * 1.3 + 14, my = cam.viewH * 1.3 + 14;
-    const put = (x, y, rot, w, h, r, g, b, a, kind, misc) => {
-      iPos[n * 3] = x; iPos[n * 3 + 1] = y; iPos[n * 3 + 2] = rot;
-      iSize[n * 2] = w; iSize[n * 2 + 1] = h;
-      iCol[n * 4] = r; iCol[n * 4 + 1] = g; iCol[n * 4 + 2] = b; iCol[n * 4 + 3] = a;
-      iKind[n * 2] = kind; iKind[n * 2 + 1] = misc;
-      n++;
-    };
-
-    // objets des peintres (dessinés en premier : derrière les lumières et les particules)
-    let ng = 0;
-    for (const g of this.gadgets) {
-      if (g.dead || ng >= MAX_GADGETS) continue;
-      const rx = g.x - cam.x, ry = g.y - cam.y;
-      if (Math.abs(rx) > mx || (g.type !== 'shaft' && Math.abs(ry) > my)) continue;
-      const pal = tableau(tableauIndex(g.x)).palette;
-      const c = pal[(g.seed * pal.length) | 0];
-      const misc = g.skin + g.seed * 0.98;
-      const a = 1 + g.flash;
-      if (g.type === 'pad') {
-        put(rx, ry + 0.3, Math.atan(terrainSlope(g.x)), 4.2, 2.0, c[0], c[1], c[2], a, 3, misc);
-      } else if (g.type === 'swirl') {
-        put(rx, ry, 0, g.r * 2, g.r * 2, c[0], c[1], c[2], a, 4, misc);
-      } else if (g.type === 'bumper') {
-        const s = g.r * 2.2 * (1 + 0.18 * g.flash);
-        put(rx, ry + Math.sin(t * 1.3 + g.seed * TAU) * 0.3, 0, s, s, c[0], c[1], c[2], a, 5, misc);
-      } else if (g.type === 'shaft') {
-        put(rx, 34 - cam.y, 0, g.w * 2.6, 84, c[0], c[1], c[2], a, 6, misc);
-      } else if (g.type === 'boost') {
-        const s = g.r * 2.4 * (1 + 0.25 * g.flash);
-        put(rx, ry, g.ang, s, s, c[0], c[1], c[2], a, 7, misc);
-      } else if (g.type === 'blot') {
-        const s = g.r * 3.0;
-        put(rx, ry + Math.sin(t * 0.9 + g.seed * TAU) * 0.5, 0, s, s, 0, 0, 0, 1, 8, misc);
-      }
-      ng++;
-    }
-
-    let no = 0;
-    for (const ch of this.chunks.values()) {
+    const a = this.orbPts, k = Math.floor(this.s / CH);
+    for (let c = k - 1; c <= k + 6; c++) {
+      const ch = this.chunks.get(c);
+      if (!ch) continue;
       for (const o of ch.orbs) {
-        if (o.got || no >= MAX_ORBS) continue;
-        const rx = o.x - cam.x, ry = o.y - cam.y;
-        if (Math.abs(rx) > cam.halfW * 1.3 + 6 || Math.abs(ry) > cam.viewH * 1.3 + 6) continue;
-        const s = (o.kind === 1 ? 2.9 : 2.3) * zoom;
-        put(rx, ry + Math.sin(t * 1.7 + o.seed * TAU) * 0.25, 0, s, s, 1.0, 0.8, 0.4, 1, 2, o.seed);
-        no++;
+        if (o.got || n >= MAX_ORBS) continue;
+        a.pos[n * 3] = o.x - O.x; a.pos[n * 3 + 1] = o.y - O.y + Math.sin(t * 1.7 + o.seed * TAU) * 0.18; a.pos[n * 3 + 2] = o.z - O.z;
+        a.col[n * 4] = 1.0; a.col[n * 4 + 1] = 0.8; a.col[n * 4 + 2] = 0.4; a.col[n * 4 + 3] = 1;
+        a.size[n * 2] = o.kind === 1 ? 1.9 : 1.35; a.size[n * 2 + 1] = 2;
+        n++;
       }
     }
+    a.posAttr.needsUpdate = a.colAttr.needsUpdate = a.sizeAttr.needsUpdate = true;
+    a.geo.setDrawRange(0, n);
 
+    // particules
+    n = 0;
+    const b = this.partPts;
     for (let i = 0; i < MAX_PART; i++) {
       const life = this.pLife[i];
       if (life <= 0) continue;
       const f = life / this.pMax[i];
-      const vx = this.pVX[i], vy = this.pVY[i];
-      const st = this.pStretch[i];
-      const sz = this.pSize[i] * (0.55 + 0.45 * f);
-      put(this.pX[i] - cam.x, this.pY[i] - cam.y, st > 0 ? Math.atan2(vy, vx) : 0,
-        sz * (1 + Math.hypot(vx, vy) * st), sz,
-        this.pCol[i * 4], this.pCol[i * 4 + 1], this.pCol[i * 4 + 2],
-        this.pCol[i * 4 + 3] * Math.min(1, f * 3) * Math.min(1, (1 - f) * 12), this.pKind[i], 0);
+      b.pos[n * 3] = this.pX[i] - O.x; b.pos[n * 3 + 1] = this.pY[i] - O.y; b.pos[n * 3 + 2] = this.pZ[i] - O.z;
+      b.col[n * 4] = this.pCol[i * 4]; b.col[n * 4 + 1] = this.pCol[i * 4 + 1]; b.col[n * 4 + 2] = this.pCol[i * 4 + 2];
+      b.col[n * 4 + 3] = this.pCol[i * 4 + 3] * Math.min(1, f * 3) * Math.min(1, (1 - f) * 12);
+      b.size[n * 2] = this.pSize[i] * (0.55 + 0.45 * f); b.size[n * 2 + 1] = this.pKind[i];
+      n++;
     }
-
-    this.instGeo.instanceCount = n;
-    this.iPosAttr.needsUpdate = true;
-    this.iSizeAttr.needsUpdate = true;
-    this.iColorAttr.needsUpdate = true;
-    this.iKindAttr.needsUpdate = true;
+    b.posAttr.needsUpdate = b.colAttr.needsUpdate = b.sizeAttr.needsUpdate = true;
+    b.geo.setDrawRange(0, n);
   }
 }
+
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _v4 = new THREE.Vector3();
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion();
+const _X = new THREE.Vector3(1, 0, 0), _Z = new THREE.Vector3(0, 0, 1);

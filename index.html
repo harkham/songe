@@ -135,6 +135,23 @@
     .pop { animation: pop .55s cubic-bezier(.2, 1.6, .4, 1); }
     @keyframes pop { 0% { transform: scale(1); } 35% { transform: scale(1.45); } 100% { transform: scale(1); } }
 
+    /* figure réussie : annonce au centre */
+    #figure {
+      position: fixed; left: 50%; top: 22%; transform: translate(-50%, 0) scale(.9);
+      font: italic 400 clamp(1.6rem, 4.4vw, 3.4rem)/1.1 var(--serif); letter-spacing: .06em; text-align: center; white-space: nowrap;
+      color: var(--or); text-shadow: 0 0 26px rgba(255, 190, 90, .7), 0 2px 14px rgba(20, 10, 4, .8);
+      pointer-events: none; opacity: 0; transition: opacity .5s ease, transform .5s ease;
+    }
+    #figure small { display: block; margin-top: .3em; font: 300 .5em/1 var(--serif); letter-spacing: .2em; color: var(--ivoire); }
+    #figure.visible { opacity: 1; transform: translate(-50%, 0) scale(1); transition: opacity .12s ease, transform .3s cubic-bezier(.2, 1.6, .4, 1); }
+    #vitesse {
+      position: fixed; right: clamp(14px, 2.4vw, 34px); bottom: clamp(14px, 2.4vw, 30px);
+      font: italic 300 clamp(1.1rem, 2.2vw, 1.7rem)/1 var(--serif); letter-spacing: .08em; font-variant-numeric: tabular-nums;
+      color: var(--ivoire); text-shadow: 0 1px 8px rgba(20, 10, 4, .8); pointer-events: none; opacity: 0; transition: opacity .8s;
+    }
+    body.en-jeu #vitesse { opacity: .9; }
+    #vitesse small { font-size: .55em; letter-spacing: .2em; margin-left: .35em; opacity: .75; }
+
     /* ------------------------------- cartel ------------------------------- */
     #cartel {
       position: fixed; left: clamp(18px, 4vw, 64px); bottom: clamp(18px, 5vh, 56px);
@@ -219,6 +236,9 @@
     </div>
   </div>
 
+  <div id="figure" aria-live="polite"></div>
+  <div id="vitesse" aria-hidden="true"></div>
+
   <div id="cartel" aria-live="polite">
     <span class="num"></span><span class="titre"></span><span class="tech"></span>
   </div>
@@ -232,7 +252,8 @@
       <dt>Voyage</dt><dd id="fin-toiles"></dd>
       <dt>Distance</dt><dd id="fin-distance"></dd>
       <dt>Lumières</dt><dd id="fin-lumieres"></dd>
-      <dt>Plongeons parfaits</dt><dd id="fin-parfaits"></dd>
+      <dt>Figures</dt><dd id="fin-parfaits"></dd>
+      <dt>Vitesse max</dt><dd id="fin-vitesse"></dd>
     </dl>
     <div class="choix">
       <button id="repeindre" type="button">Repeindre</button>
@@ -243,12 +264,12 @@
   <div id="accueil">
     <h1><span class="atelier">Atelier</span><span class="onirique">Onirique</span></h1>
     <div class="modes">
-      <button class="mode" id="paisible" type="button" autofocus>Voyage paisible<small>sans danger</small></button>
-      <button class="mode" id="survie" type="button">Survie<small>trois vies · le Blanc te suit</small></button>
+      <button class="mode" id="paisible" type="button" autofocus>Descente libre<small>sans danger</small></button>
+      <button class="mode" id="survie" type="button">Survie<small>trois vies · le Blanc dévale derrière toi</small></button>
     </div>
     <p class="aide">
-      <b>Maintenir</b> espace ou clic pour plonger · <b>relâcher</b> pour s’envoler<br>
-      <b>Appui bref</b> en vol : coup d’aile, nourri par les lumières
+      <b>← →</b> tailler ses courbes · <b>Espace</b> se regrouper, relâcher pour sauter<br>
+      En vol : <b>← →</b> vrilles · <b>↑ ↓</b> saltos · <b>Espace</b> coup d’aile
     </p>
   </div>
 

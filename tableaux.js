@@ -3,7 +3,7 @@
 // son atmosphère et sa couleur harmonique. Au-delà des toiles composées à la main, des
 // « drippings » uniques sont engendrés à l'infini à partir de leur numéro.
 
-export const TABLEAU_LEN = 1200;      // distance d'un tableau
+export const TABLEAU_LEN = 1800;      // longueur de descente d'un tableau, en mètres
 
 // Règles de jeu (champ « regles ») : chaque peintre change la façon de jouer.
 //   pad       : fleurs-trampolines posées sur la vague
@@ -25,6 +25,7 @@ const POLLEN = { rate: 5, kind: 0, colors: null, vx: [-3, -1], vy: [-0.5, 0.7], 
 const COMPOSES = [
   {
     titre: 'Jardin d’eau', peintre: 'Claude Monet', technique: 'huile sur toile', style: STYLE.MONET,
+    brume: [0.93, 0.80, 0.74], arbres: { forme: 'boule', tronc: [0.35, 0.28, 0.30], teintes: [[0.38, 0.62, 0.52], [0.62, 0.72, 0.50], [0.70, 0.62, 0.84]] },
     regles: [{ t: 'pad', skin: 0 }],
     waves: [2.1, 2.3, 0.9, 0.22],
     palette: [[1.0, 0.86, 0.70], [0.72, 0.86, 0.84], [0.80, 0.70, 0.92], [1.0, 0.70, 0.78]],
@@ -37,6 +38,7 @@ const COMPOSES = [
   },
   {
     titre: 'Sous-bois d’or', peintre: 'Gustav Klimt', technique: 'huile et feuille d’or', style: STYLE.KLIMT,
+    brume: [1.0, 0.82, 0.48], arbres: { forme: 'bouleau', tronc: [0.94, 0.90, 0.80], teintes: [[0.86, 0.25, 0.10], [0.96, 0.52, 0.10], [1.0, 0.78, 0.18]] },
     regles: [{ t: 'bumper', skin: 1 }],
     waves: [2.3, 2.4, 1.1, 0.25],
     palette: [[0.86, 0.25, 0.10], [0.96, 0.52, 0.10], [1.0, 0.78, 0.18], [0.58, 0.20, 0.10]],
@@ -50,6 +52,7 @@ const COMPOSES = [
   },
   {
     titre: 'Nuit tourbillonnante', peintre: 'Vincent van Gogh', technique: 'huile en empâtements', style: STYLE.VAN_GOGH,
+    brume: [0.12, 0.24, 0.48], arbres: { forme: 'cypres', tronc: [0.05, 0.08, 0.10], teintes: [[0.05, 0.13, 0.12], [0.08, 0.20, 0.16], [0.04, 0.10, 0.16]] },
     regles: [{ t: 'swirl' }],
     waves: [2.5, 2.6, 1.3, 0.28],
     palette: [[1.0, 0.80, 0.16], [0.20, 0.42, 0.80], [0.85, 0.90, 0.70], [0.10, 0.25, 0.55]],
@@ -62,6 +65,7 @@ const COMPOSES = [
   },
   {
     titre: 'Dimanche en pointillés', peintre: 'Georges Seurat', technique: 'pointillisme', style: STYLE.SEURAT,
+    brume: [0.93, 0.90, 0.74], arbres: { forme: 'boule', tronc: [0.36, 0.26, 0.30], teintes: [[0.30, 0.56, 0.30], [0.50, 0.68, 0.32], [0.26, 0.40, 0.44]] },
     regles: [{ t: 'bumper', skin: 2, up: true }],
     waves: [2.4, 2.0, 1.0, 0.22],
     palette: [[0.98, 0.84, 0.36], [0.46, 0.68, 0.36], [0.42, 0.36, 0.70], [0.95, 0.52, 0.30]],
@@ -74,6 +78,7 @@ const COMPOSES = [
   },
   {
     titre: 'La grande vague', peintre: 'Katsushika Hokusai', technique: 'estampe ukiyo-e', style: STYLE.HOKUSAI,
+    brume: [0.90, 0.83, 0.68], arbres: { forme: 'cypres', tronc: [0.10, 0.14, 0.26], teintes: [[0.12, 0.22, 0.42], [0.20, 0.32, 0.50], [0.30, 0.42, 0.56]] },
     regles: [{ t: 'catapulte' }],
     waves: [5.4, 2.7, 0.8, 0.18],
     palette: [[0.96, 0.93, 0.85], [0.20, 0.34, 0.60], [0.75, 0.82, 0.84], [0.10, 0.18, 0.40]],
@@ -86,6 +91,7 @@ const COMPOSES = [
   },
   {
     titre: 'Ciel de feu', peintre: 'Edvard Munch', technique: 'tempera et pastel', style: STYLE.MUNCH,
+    brume: [0.98, 0.62, 0.26], arbres: { forme: 'cypres', tronc: [0.05, 0.06, 0.14], teintes: [[0.06, 0.10, 0.24], [0.10, 0.16, 0.32], [0.20, 0.12, 0.14]] },
     regles: [{ t: 'blot' }],
     waves: [3.2, 3.0, 1.2, 0.2],
     palette: [[0.88, 0.24, 0.10], [0.97, 0.52, 0.12], [0.99, 0.78, 0.30], [0.10, 0.16, 0.34]],
@@ -98,6 +104,7 @@ const COMPOSES = [
   },
   {
     titre: 'Composition sonore', peintre: 'Vassily Kandinsky', technique: 'abstraction géométrique', style: STYLE.KANDINSKY,
+    brume: [0.92, 0.88, 0.77], arbres: { forme: 'geo', tronc: [0.07, 0.06, 0.08], teintes: [[0.84, 0.17, 0.13], [0.97, 0.78, 0.10], [0.11, 0.23, 0.60], [0.07, 0.06, 0.08]] },
     regles: [{ t: 'bumper', skin: 0 }],
     waves: [2.0, 3.3, 1.5, 0.20],
     palette: [[0.86, 0.18, 0.13], [0.98, 0.80, 0.12], [0.12, 0.24, 0.62], [0.07, 0.06, 0.08]],
@@ -110,6 +117,7 @@ const COMPOSES = [
   },
   {
     titre: 'Lumière et tempête', peintre: 'J. M. W. Turner', technique: 'huile, glacis frottés', style: STYLE.TURNER,
+    brume: [0.92, 0.72, 0.46], arbres: { forme: 'cypres', tronc: [0.20, 0.16, 0.14], teintes: [[0.30, 0.26, 0.24], [0.42, 0.34, 0.28]] },
     regles: [{ t: 'shaft' }, { t: 'blot' }],
     waves: [3.8, 2.6, 1.3, 0.25],
     palette: [[1.0, 0.86, 0.52], [0.95, 0.60, 0.32], [0.97, 0.94, 0.86], [0.36, 0.40, 0.42]],
@@ -123,6 +131,7 @@ const COMPOSES = [
   },
   {
     titre: 'Papiers découpés', peintre: 'Henri Matisse', technique: 'gouaches découpées', style: STYLE.MATISSE,
+    brume: [0.26, 0.52, 0.82], arbres: { forme: 'geo', tronc: [0.07, 0.06, 0.08], teintes: [[0.96, 0.52, 0.10], [0.10, 0.56, 0.34], [0.88, 0.20, 0.46], [0.98, 0.82, 0.16], [0.96, 0.95, 0.90]] },
     regles: [{ t: 'bumper', skin: 3, up: true }],
     waves: [2.2, 3.1, 1.5, 0.22],
     palette: [[0.96, 0.52, 0.10], [0.10, 0.56, 0.34], [0.88, 0.20, 0.46], [0.98, 0.82, 0.16]],
@@ -136,6 +145,7 @@ const COMPOSES = [
   },
   {
     titre: 'Cité de carreaux', peintre: 'Paul Klee', technique: 'mosaïque de couleurs', style: STYLE.KLEE,
+    brume: [0.70, 0.38, 0.38], arbres: { forme: 'geo', tronc: [0.10, 0.07, 0.08], teintes: [[0.93, 0.50, 0.16], [0.80, 0.22, 0.16], [0.90, 0.72, 0.30], [0.20, 0.36, 0.66]] },
     regles: [{ t: 'boost' }],
     waves: [2.6, 3.0, 1.6, 0.25],
     palette: [[0.93, 0.50, 0.16], [0.80, 0.22, 0.16], [0.90, 0.72, 0.30], [0.20, 0.36, 0.66]],
@@ -148,6 +158,7 @@ const COMPOSES = [
   },
   {
     titre: 'Paravent d’or', peintre: 'Ogata Kōrin', technique: 'encre et or sur paravent', style: STYLE.KORIN,
+    brume: [0.86, 0.68, 0.30], arbres: { forme: 'boule', tronc: [0.13, 0.08, 0.06], teintes: [[0.22, 0.42, 0.30], [0.10, 0.26, 0.20], [0.92, 0.50, 0.56], [0.96, 0.94, 0.90]] },
     regles: [{ t: 'pad', skin: 1 }, { t: 'swirl' }],
     waves: [4.4, 2.6, 1.2, 0.20],
     palette: [[0.96, 0.94, 0.90], [0.84, 0.16, 0.20], [1.0, 0.78, 0.32], [0.98, 0.72, 0.76]],
@@ -191,6 +202,7 @@ function dripping(i) {
     waves: [2 + 2.6 * r(), 2 + 1.6 * r(), 0.8 + 0.9 * r(), 0.2],
     palette: [0.1, 0.35, 0.6, 0.85].map((t) => seedPal(t, seed)),
     shock: seedPal(0.5, seed),
+    brume: [0.84, 0.78, 0.66], arbres: { forme: 'geo', tronc: [0.06, 0.05, 0.06], teintes: [seedPal(0.15, seed), seedPal(0.62, seed), [0.06, 0.05, 0.06], [0.95, 0.93, 0.86]] },
     // chaque dripping mêle les taches d'encre à une règle tirée au sort
     regles: [{ t: 'blot' }, [{ t: 'swirl' }, { t: 'boost' }, { t: 'bumper', skin: 0 }, { t: 'shaft' }][(r() * 4) | 0]],
     ambient: POLLEN,

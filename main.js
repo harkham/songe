@@ -1,16 +1,18 @@
-// main.js — Rendu, post-traitement, caméra cinématographique, entrées, interface et boucle de jeu.
+// main.js — Rendu 3D, filtre de peinture, caméra de poursuite, commandes, interface et boucle.
 
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
-import { World, ampAt } from './world.js';
+import { World, terrainY } from './world.js';
 import { tableau, romain } from './tableaux.js';
 import { AudioEngine } from './audio.js';
 import { POST_VERT, POST_FRAG } from './shaders.js';
+import { KUWAHARA_FRAG } from './shaders3d.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const smoothstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const damp = (rate, dt) => 1 - Math.exp(-rate * dt);
 const $ = (id) => document.getElementById(id);
 
@@ -23,14 +25,19 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: fals
 renderer.setClearColor(0x000000, 1);
 
 const scene = new THREE.Scene();
-const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 50);
-camera.position.z = 10;
+const camera = new THREE.PerspectiveCamera(64, 16 / 9, 0.3, 2600);
 
 const world = new World(scene);
 const audio = new AudioEngine();
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
+// la peinture : un filtre de Kuwahara unifie le rendu 3D en aplats aux contours nets
+const kuwaMat = new THREE.ShaderMaterial({
+  uniforms: { tDiffuse: { value: null }, uTexel: { value: new THREE.Vector2() }, uRadius: { value: 1.6 }, uMixK: { value: 0.62 } },
+  vertexShader: POST_VERT, fragmentShader: KUWAHARA_FRAG,
+});
+composer.addPass(new ShaderPass(kuwaMat));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.6, 0.7, 0.98);
 composer.addPass(bloom);
 const postMat = new THREE.ShaderMaterial({
@@ -45,6 +52,8 @@ const postMat = new THREE.ShaderMaterial({
     uDanger: { value: 0 },
     uGrace: { value: 0 },
     uBlanc: { value: new THREE.Vector2(-1, 0) },
+    uBlancNear: { value: 0 },
+    uRush: { value: 0 },
     uShock: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
     uShockCol: { value: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()] },
   },
@@ -64,8 +73,13 @@ function resize() {
   renderer.setSize(w, h);
   composer.setPixelRatio(pixelRatio);
   composer.setSize(w, h);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
   postMat.uniforms.uRes.value.set(w * pixelRatio, h * pixelRatio);
   postMat.uniforms.uPixelRatio.value = pixelRatio;
+  kuwaMat.uniforms.uTexel.value.set(1 / (w * pixelRatio), 1 / (h * pixelRatio));
+  kuwaMat.uniforms.uRadius.value = 1.1 * pixelRatio * Math.max(1, h / 900);
+  world.pointsMat.uniforms.uScale.value = h * pixelRatio * 0.9;
 }
 window.addEventListener('resize', resize);
 resize();
@@ -88,77 +102,92 @@ function adaptResolution(dtReal) {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Caméra cinématographique                                                   */
+/*  Caméra de poursuite                                                        */
 /* -------------------------------------------------------------------------- */
 
-const BASE_H = 15, MAX_H = 64;
-const cam = {
-  x: 0, y: 6, halfH: BASE_H, viewH: BASE_H, halfW: BASE_H * 1.6, baseH: BASE_H, aspect: 1.6,
-  roll: 0, punch: 0, punchV: 0, shake: 0,
-};
+const cam = { pos: new THREE.Vector3(), look: new THREE.Vector3(), fwd: new THREE.Vector3(0, 0, -1), roll: 0, punch: 0, punchV: 0, shake: 0, air: 0 };
+const _look = new THREE.Vector3(), _tgt = new THREE.Vector3();
 
 function updateCamera(dt, snap) {
-  const v = world.view;
-  const aspect = window.innerWidth / window.innerHeight;
-  const baseH = Math.max(BASE_H, 17 / aspect);          // en portrait, garder de la largeur
-  cam.aspect = aspect;
-  cam.baseH = baseH;
+  const p = world.rider;
+  const sp = world.speed;
+  const k = (r) => (snap ? 1 : damp(r, dt));
 
-  // dézoom vertigineux : la vue contient toujours la vague et l'esprit
-  const floor = -ampAt(v.x) * 0.75 - 2;
-  const need = (v.y - floor) / 1.62 + 2;
-  const targetH = clamp(Math.max(baseH + v.speed * 0.06, need), baseH, MAX_H);
-  cam.halfH += (targetH - cam.halfH) * (snap ? 1 : damp(targetH > cam.halfH ? 3.2 : 1.3, dt));
+  // direction de marche, lissée : la caméra ne suit pas les vrilles, elle suit la trajectoire
+  const h = Math.hypot(p.vx, p.vz);
+  if (h > 3) {
+    cam.fwd.x += (p.vx / h - cam.fwd.x) * k(p.ground || p.rail ? 4.5 : 1.6);
+    cam.fwd.z += (p.vz / h - cam.fwd.z) * k(p.ground || p.rail ? 4.5 : 1.6);
+    cam.fwd.y = 0;
+    cam.fwd.normalize();
+  }
+  cam.air += ((p.ground || p.rail ? 0 : 1) - cam.air) * k(3);
 
-  // coup de zoom élastique (plongeon parfait)
+  // recul et hauteur grandissent avec la vitesse ; en vol, la caméra prend du champ
+  const dist = 5.4 + sp * 0.05 + cam.air * 2.2;
+  const height = 2.3 + sp * 0.014 + cam.air * 1.2;
+  _tgt.set(p.x - cam.fwd.x * dist, p.y + height, p.z - cam.fwd.z * dist);
+  cam.pos.x += (_tgt.x - cam.pos.x) * k(7);
+  cam.pos.z += (_tgt.z - cam.pos.z) * k(9);
+  cam.pos.y += (_tgt.y - cam.pos.y) * k(5);
+  const floor = terrainY(cam.pos.x, cam.pos.z) + 1.5;
+  if (cam.pos.y < floor) cam.pos.y = floor;
+
+  // on regarde loin devant, le long de la pente
+  const ahead = 9 + sp * 0.16;
+  const ax = p.x + cam.fwd.x * ahead, az = p.z + cam.fwd.z * ahead;
+  _look.set(ax, Math.max(terrainY(ax, az) + 1.6, p.y - 2.0) * 0.55 + (p.y + 1.2) * 0.45, az);
+  cam.look.x += (_look.x - cam.look.x) * k(8);
+  cam.look.y += (_look.y - cam.look.y) * k(5);
+  cam.look.z += (_look.z - cam.look.z) * k(10);
+
+  // la caméra s'incline dans les courbes ; coup de zoom élastique sur les figures
+  cam.roll += (-world.steer * 0.10 * Math.min(1, sp / 25) * (p.ground ? 1 : 0.3) - cam.roll) * k(3.5);
   if (snap) { cam.punch = 0; cam.punchV = 0; cam.shake = 0; }
   cam.punchV += (-130 * cam.punch - 15 * cam.punchV) * dt;
   cam.punch += cam.punchV * dt;
-  cam.viewH = cam.halfH * (1 - 0.085 * cam.punch);
-  cam.halfW = cam.viewH * aspect;
-
-  const ty = Math.max(floor + cam.halfH, v.y - cam.halfH * 0.62);
-  cam.y += (ty - cam.y) * (snap ? 1 : damp(5, dt));
-  if (v.y - cam.y > cam.viewH * 0.88) cam.y = v.y - cam.viewH * 0.88;
-  const tx = v.x + cam.halfW * 0.34;
-  cam.x += (tx - cam.x) * (snap ? 1 : damp(6, dt));
-
-  // roulis : la caméra s'incline dans les courbes verticales
-  const rollT = clamp(v.angle * 0.11, -0.15, 0.15);
-  cam.roll += (rollT - cam.roll) * (snap ? 1 : damp(2.6, dt));
-
   cam.shake *= Math.exp(-dt * 9);
-  camera.left = -cam.halfW; camera.right = cam.halfW;
-  camera.top = cam.viewH; camera.bottom = -cam.viewH;
-  camera.position.x = (Math.random() - 0.5) * cam.shake;
-  camera.position.y = (Math.random() - 0.5) * cam.shake;
-  camera.rotation.z = cam.roll;
+}
+
+function applyCamera() {
+  const O = world.origin;
+  const sp = world.speed;
+  camera.position.set(
+    cam.pos.x - O.x + (Math.random() - 0.5) * cam.shake,
+    cam.pos.y - O.y + (Math.random() - 0.5) * cam.shake,
+    cam.pos.z - O.z,
+  );
+  camera.lookAt(cam.look.x - O.x, cam.look.y - O.y, cam.look.z - O.z);
+  camera.rotateZ(cam.roll);
+  // la vitesse élargit le champ : c'est elle qui donne le vertige
+  camera.fov = 58 + 24 * smoothstep(14, 60, sp) + 8 * world.uniforms.uGrace.value - 6 * cam.punch;
   camera.updateProjectionMatrix();
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Ondes de choc de pigments                                                  */
+/*  Ondes de choc de pigments (à l'écran)                                      */
 /* -------------------------------------------------------------------------- */
 
-const SHOCK_LIFE = 1.3, SHOCK_SPEED = 30;
+const SHOCK_LIFE = 1.2;
 const SHOCK_GOLD = [1.0, 0.76, 0.30];
 const shocks = [];
-function addShock(x, y, color, power, delay = 0) {
+const _proj = new THREE.Vector3();
+function addShock(color, power, delay = 0) {
   if (shocks.length >= 4) shocks.shift();
-  shocks.push({ x, y, t: -delay, color, power });
+  const p = world.rider;
+  shocks.push({ x: p.x, y: p.y, z: p.z, t: -delay, color, power });
 }
 function updateShocks(dt) {
   for (const s of shocks) s.t += dt;
   while (shocks.length && shocks[0].t > SHOCK_LIFE) shocks.shift();
   const us = postMat.uniforms.uShock.value, uc = postMat.uniforms.uShockCol.value;
-  const cr = Math.cos(cam.roll), sr = Math.sin(cam.roll);
+  const O = world.origin;
   for (let i = 0; i < 4; i++) {
     const s = shocks[i];
     if (!s || s.t < 0) { us[i].set(0, 0, 0, 0); continue; }
-    const rx = s.x - cam.x, ry = s.y - cam.y;
-    const vx = rx * cr + ry * sr, vy = -rx * sr + ry * cr;
+    _proj.set(s.x - O.x, s.y - O.y, s.z - O.z).project(camera);
     const k = 1 - s.t / SHOCK_LIFE;
-    us[i].set(0.5 + vx / (2 * cam.halfW), 0.5 + vy / (2 * cam.viewH), s.t * SHOCK_SPEED / (2 * cam.viewH), s.power * Math.pow(k, 1.5));
+    us[i].set(_proj.x * 0.5 + 0.5, _proj.y * 0.5 + 0.5, s.t * 0.75, _proj.z < 1 ? s.power * Math.pow(k, 1.5) : 0);
     uc[i].set(s.color[0], s.color[1], s.color[2]);
   }
 }
@@ -171,8 +200,9 @@ let state = 'titre';            // 'titre' | 'jeu' | 'fin'
 const ui = {
   accueil: $('accueil'), hud: $('hud'), vies: $('vies'), sursis: $('sursis'), ailes: $('ailes'),
   score: $('score'), defis: $('defis'), grace: $('grace'), cartel: $('cartel'), fin: $('fin'), voile: $('voile'),
+  figure: $('figure'), vitesse: $('vitesse'),
 };
-const DEFI_ICONS = { parfaits: 'i-goutte', lumieres: 'i-etoile', altitude: 'i-aile', rubans: 'i-ruban', regle: 'i-spirale' };
+const DEFI_ICONS = { figures: 'i-spirale', lumieres: 'i-etoile', rails: 'i-ruban' };
 const shown = {};               // dernier état écrit dans le DOM (évite les écritures inutiles)
 
 function buildHud() {
@@ -198,9 +228,10 @@ function updateHud() {
   });
   set('score', Math.floor(world.score), (n) => { ui.score.firstChild.textContent = n.toLocaleString('fr-FR'); });
   set('x2', world.grace > 0, (on) => ui.score.classList.toggle('double', on));
-  const g = world.grace > 0 ? world.grace / 6.5 : world.graceMeter;
+  const g = world.grace > 0 ? world.grace / 7 : world.graceMeter;
   set('grace', Math.round(g * 100), (p) => ui.grace.style.setProperty('--p', p + '%'));
   set('enGrace', world.grace > 0, (on) => ui.grace.classList.toggle('active', on));
+  set('kmh', Math.round(world.speed * 3.6), (v) => { ui.vitesse.innerHTML = `${v}<small>km/h</small>`; });
   world.defis.forEach((d, i) => {
     const el = ui.defis.children[i];
     if (!el) return;
@@ -215,6 +246,14 @@ function pop(el) {
   el.classList.remove('pop');
   void el.offsetWidth;            // relance l'animation
   el.classList.add('pop');
+}
+
+let figureTimer = 0;
+function announce(title, sub) {
+  ui.figure.innerHTML = sub ? `${title}<small>${sub}</small>` : title;
+  ui.figure.classList.add('visible');
+  clearTimeout(figureTimer);
+  figureTimer = setTimeout(() => ui.figure.classList.remove('visible'), 1500);
 }
 
 let cartelTimer = 0;
@@ -238,6 +277,7 @@ function withVeil(fn) {
     fn();
     shocks.length = 0;
     hurtFx = 0; flash = 0; aberrPulse = 0; hitStop = 0;
+    keys.clear();
     updateCamera(0, true);
     ui.voile.classList.remove('on');
     veiling = false;
@@ -250,9 +290,9 @@ function startGame(mode) {
     world.autopilot = false;
     world.reset(mode);
     state = 'jeu';
-    held.clear();
     ui.accueil.classList.add('parti');
     ui.fin.classList.remove('visible');
+    ui.figure.classList.remove('visible');
     document.body.classList.add('en-jeu');
     ui.hud.className = 'visible ' + mode;
     buildHud();
@@ -265,41 +305,41 @@ function toMenu() {
     world.autopilot = true;
     world.reset('paisible');
     state = 'titre';
-    held.clear();
     ui.accueil.classList.remove('parti');
     ui.fin.classList.remove('visible');
     ui.cartel.classList.remove('visible');
+    ui.figure.classList.remove('visible');
     ui.hud.className = '';
     document.body.classList.remove('en-jeu');
   });
 }
 
-const RECORD_KEY = 'atelier-onirique.record';
+const RECORD_KEY = 'atelier-onirique.descente.record';
 function readRecord() {
   try { return Number(localStorage.getItem(RECORD_KEY)) || 0; } catch { return 0; }
 }
 function gameOver() {
   state = 'fin';
-  held.clear();
   const score = Math.floor(world.score);
   const best = readRecord();
   if (score > best) { try { localStorage.setItem(RECORD_KEY, String(score)); } catch { /* stockage indisponible */ } }
   const n = world.tabIndex + 1;
   $('fin-toiles').textContent = `${n} toile${n > 1 ? 's' : ''}`;
   $('fin-dernier').textContent = `« ${tableau(world.tabIndex).titre} »`;
-  $('fin-distance').textContent = `${Math.floor(world.player.x).toLocaleString('fr-FR')} m`;
+  $('fin-distance').textContent = `${Math.floor(world.s).toLocaleString('fr-FR')} m`;
   $('fin-lumieres').textContent = world.stats.lights.toLocaleString('fr-FR');
-  $('fin-parfaits').textContent = `${world.stats.perfects} (série de ${world.stats.bestChain})`;
+  $('fin-parfaits').textContent = `${world.stats.figures} · ${world.stats.rails} rail${world.stats.rails > 1 ? 's' : ''}`;
+  $('fin-vitesse').textContent = `${Math.round(world.stats.maxSpeed * 3.6)} km/h`;
   $('fin-score').textContent = score.toLocaleString('fr-FR');
   $('fin-record').textContent = score > best ? 'nouveau record' : `record : ${best.toLocaleString('fr-FR')}`;
-  // le Blanc finit de balayer la toile, puis le bilan apparaît sur la toile vierge
+  // le Blanc finit d'avaler la toile, puis le bilan apparaît sur la toile vierge
   setTimeout(() => {
     if (state !== 'fin') return;
     ui.hud.className = '';
     ui.fin.classList.add('visible');
     document.body.classList.remove('en-jeu');
     $('repeindre').focus();
-  }, 1900);
+  }, 2000);
 }
 
 $('paisible').addEventListener('click', () => { if (state === 'titre') startGame('paisible'); });
@@ -308,37 +348,49 @@ $('repeindre').addEventListener('click', () => { if (state === 'fin') startGame(
 $('menu').addEventListener('click', () => { if (state === 'fin') toMenu(); });
 
 /* -------------------------------------------------------------------------- */
-/*  Entrées : maintenir pour plonger, relâcher pour s'envoler,                 */
-/*  appui bref en vol (ou flèche haut / clic droit) pour un coup d'aile        */
+/*  Commandes : clavier (flèches ou ZQSD/WASD) et manette                      */
 /* -------------------------------------------------------------------------- */
 
-const held = new Set();
-let pressStart = 0;
-function press(k) {
-  if (state !== 'jeu') return;
-  if (held.size === 0) { pressStart = performance.now(); world.press(); }
-  held.add(k);
-}
-function release(k) {
-  if (!held.delete(k) || held.size > 0) return;
-  if (state === 'jeu') world.release((performance.now() - pressStart) / 1000); else world.inputHold = false;
-}
+const keys = new Set();
+const LEFT = ['ArrowLeft', 'KeyA'], RIGHT = ['ArrowRight', 'KeyD'], FWD = ['ArrowUp', 'KeyW'], BACK = ['ArrowDown', 'KeyS'];
+const any = (list) => list.some((c) => keys.has(c));
+let steer = 0, padJump = false;
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && state === 'jeu') { toMenu(); return; }
-  if (state !== 'jeu' || e.repeat) return;
-  if (e.code === 'Space') { e.preventDefault(); press('key'); }
-  else if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'KeyZ') { e.preventDefault(); world.flap(); }
+  if (state !== 'jeu') return;
+  if (e.code === 'Space' || LEFT.includes(e.code) || RIGHT.includes(e.code) || FWD.includes(e.code) || BACK.includes(e.code)) e.preventDefault();
+  if (e.repeat) return;
+  keys.add(e.code);
+  if (e.code === 'Space') world.press();
 });
-window.addEventListener('keyup', (e) => { if (e.code === 'Space') release('key'); });
-canvas.addEventListener('pointerdown', (e) => {
-  e.preventDefault();
-  if (e.button === 2) { if (state === 'jeu') world.flap(); } else press('p' + e.pointerId);
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+  if (e.code === 'Space' && state === 'jeu') world.release();
 });
-window.addEventListener('pointerup', (e) => release('p' + e.pointerId));
-window.addEventListener('pointercancel', (e) => release('p' + e.pointerId));
-window.addEventListener('blur', () => { held.clear(); world.inputHold = false; });
+window.addEventListener('blur', () => { keys.clear(); world.inputHold = false; });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+function readInput(dt) {
+  if (state !== 'jeu') return;
+  let sx = (any(RIGHT) ? 1 : 0) - (any(LEFT) ? 1 : 0);
+  let py = (any(FWD) ? 1 : 0) - (any(BACK) ? 1 : 0);
+  // manette : stick gauche pour diriger, bouton du bas pour sauter
+  const pad = navigator.getGamepads ? [...navigator.getGamepads()].find((g) => g && g.connected) : null;
+  if (pad) {
+    const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
+    if (Math.abs(ax) > 0.15) sx = clamp(sx + ax, -1, 1);
+    if (Math.abs(ay) > 0.3) py = clamp(py - ay, -1, 1);
+    const jump = !!(pad.buttons[0] && pad.buttons[0].pressed);
+    if (jump && !padJump) world.press();
+    if (!jump && padJump) world.release();
+    padJump = jump;
+  }
+  // le clavier est tout-ou-rien : on l'arrondit pour une courbe progressive
+  steer += (sx - steer) * damp(sx === 0 ? 14 : 9, dt);
+  world.steer = Math.abs(steer) < 0.02 ? 0 : steer;
+  world.pitchIn = py;
+}
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) audio.suspend(); else if (state !== 'titre') audio.resume();
@@ -357,21 +409,26 @@ let hurtFx = 0;
 function handleEvents(events) {
   for (const e of events) {
     switch (e.type) {
-      case 'takeoff': audio.takeoff(e.power); break;
+      case 'takeoff': audio.takeoff(e.power * 1.6); break;
       case 'collect': audio.collect(e.kind); break;
+      case 'trick':
+        addShock(tableau(world.tabIndex).shock, 1);
+        addShock(SHOCK_GOLD, 0.7, 0.12);
+        hitStop = 0.09; cam.punchV += 8; cam.shake = 0.35; aberrPulse = 1; flash = 1;
+        audio.perfect(e.chain);
+        if (state === 'jeu') announce(e.name, `+ ${e.pts.toLocaleString('fr-FR')}${e.chain > 1 ? ` · série × ${Math.min(e.chain, 4)}` : ''}`);
+        break;
       case 'land':
-        if (e.perfect) {
-          addShock(e.x, e.y, tableau(world.tabIndex).shock, 1);
-          addShock(e.x, e.y, SHOCK_GOLD, 0.7, 0.14);
-          hitStop = 0.1; cam.punchV += 9; cam.shake = 0.45; aberrPulse = 1; flash = 1;
-          audio.perfect(e.chain);
-        } else {
-          cam.shake = Math.min(e.violent ? 0.7 : 0.3, e.impact * 0.014);
-          audio.land(e.impact);
-        }
+        if (!e.trick) { cam.shake = Math.min(0.5, e.impact * 0.03); audio.land(e.impact * 2.2); }
+        break;
+      case 'crash': audio.blot(); cam.shake = 1.0; aberrPulse = Math.max(aberrPulse, 0.7); break;
+      case 'rail': audio.boost(); cam.punchV += 3; break;
+      case 'hoop': audio.bump(4); aberrPulse = Math.max(aberrPulse, 0.5); cam.punchV += 4; if (state === 'jeu') announce('Anneau', '+ 200'); break;
+      case 'railEnd':
+        if (e.dist > 12 && state === 'jeu') announce(`Glisse ${Math.round(e.dist)} m`, `+ ${Math.round(e.dist * 8).toLocaleString('fr-FR')}`);
         break;
       case 'hurt':
-        hurtFx = 1; hitStop = 0.16; cam.shake = 1.1; aberrPulse = 1;
+        hurtFx = 1; hitStop = 0.16; cam.shake = 1.2; aberrPulse = 1;
         audio.hurt();
         pop(ui.vies);
         break;
@@ -380,23 +437,17 @@ function handleEvents(events) {
       case 'wing': audio.wing(); pop(ui.ailes); break;
       case 'flap': audio.flap(); cam.punchV += 3; break;
       case 'grace':
-        addShock(world.view.x, world.view.y, SHOCK_GOLD, 1);
+        addShock(SHOCK_GOLD, 1);
         flash = 1; aberrPulse = 0.8; cam.punchV += 7;
         audio.grace(true);
+        if (state === 'jeu') announce('État de grâce', 'score × 2');
         break;
       case 'graceEnd': audio.grace(false); break;
       case 'gate':
-        if (state === 'jeu') showCartel(e.index);
+        if (state === 'jeu') { showCartel(e.index); buildHud(); }
         flash = 0.8; aberrPulse = 0.6;
         audio.gate();
-        if (state === 'jeu') buildHud();
         break;
-      case 'bump': audio.bump(e.note); cam.shake = 0.3; aberrPulse = Math.max(aberrPulse, 0.4); break;
-      case 'pad': audio.pad(); cam.punchV += 4; break;
-      case 'boost': audio.boost(); cam.punchV += 5; aberrPulse = Math.max(aberrPulse, 0.5); break;
-      case 'swirl':
-      case 'shaft': audio.whoosh(); break;
-      case 'blotPop': audio.blot(); cam.shake = 0.4; break;
       case 'defi': audio.defi(); if (ui.defis.children[e.index]) pop(ui.defis.children[e.index]); break;
       case 'defiAll': audio.defiAll(); pop(ui.ailes); break;
     }
@@ -418,20 +469,23 @@ function frame(now) {
   }
   const dt = dtReal * timeScale;
 
-  handleEvents(world.update(dt, cam));
-  const v = world.view;
+  readInput(dtReal);
+  handleEvents(world.update(dt));
+  const p = world.rider;
+  const sp = world.speed;
   const survie = world.mode === 'survie' && state !== 'titre';
+  const gap = world.s - world.blancS;
 
   audio.update(dtReal, {
-    altitude: v.y, speed: v.speed, vy: v.vy, ground: v.ground, hold: world.hold,
+    altitude: (p.y - terrainY(p.x, p.z)) * 5, speed: sp * 1.1, vy: p.vy, ground: p.ground || !!p.rail, hold: world.hold,
     music: tableau(world.tabIndex).music, fever: Math.max(world.fever, world.grace > 0 ? 1 : 0),
     danger: survie && world.alive && world.lives === 1,
-    blanc: survie && world.alive ? clamp(1 - (world.player.x - world.blancX) / 60, 0, 1) : 0,
-    alive: world.alive,
+    blanc: survie && world.alive ? clamp(1 - gap / 110, 0, 1) : 0,
   });
 
   updateCamera(dtReal, false);
-  world.sync(cam, audio);
+  world.sync(cam.pos, audio);
+  applyCamera();
   updateShocks(dtReal);
   if (state === 'jeu') updateHud();
 
@@ -440,13 +494,14 @@ function frame(now) {
   hurtFx *= Math.exp(-dtReal * 2.2);
   const pu = postMat.uniforms;
   pu.uTime.value = now / 1000;
-  pu.uAberr.value = 0.0016 + 0.0022 * clamp(v.speed / 60, 0, 1) + 0.002 * world.fever + 0.012 * aberrPulse;
+  pu.uAberr.value = 0.0014 + 0.0030 * clamp(sp / 60, 0, 1) + 0.002 * world.fever + 0.012 * aberrPulse;
   pu.uFlash.value = flash;
   pu.uHurt.value = hurtFx;
   pu.uDanger.value = survie && world.alive && world.lives === 1 ? 0.6 + 0.4 * Math.sin(now / 1000 * 4.2) : 0;
   pu.uGrace.value = world.uniforms.uGrace.value;
-  pu.uBlanc.value.set(0.5 + (world.blancX - cam.x) / (2 * cam.halfW), survie ? 1 : 0);
-  bloom.strength = 0.6 + 0.3 * aberrPulse + 0.25 * world.uniforms.uGrace.value;
+  pu.uRush.value = smoothstep(26, 60, sp) + 0.5 * world.uniforms.uGrace.value;
+  pu.uBlancNear.value += ((survie ? (world.alive ? clamp(1 - gap / 75, 0, 1) : 1) : 0) - pu.uBlancNear.value) * damp(4, dtReal);
+  bloom.strength = 0.55 + 0.3 * aberrPulse + 0.25 * world.uniforms.uGrace.value;
 
   composer.render();
 }
