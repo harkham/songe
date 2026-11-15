@@ -2,6 +2,8 @@
 // Convention : les couleurs sont écrites directement en espace d'affichage
 // (aucune conversion de gamma dans la chaîne), les valeurs > 1 nourrissent le bloom.
 
+import { DECOR_COMMON, DECOR_SKY, DECOR_LAYERS, DECOR_TERRAIN, DECOR_RIBBON } from './decors.js';
+
 /* -------------------------------------------------------------------------- */
 /*  Blocs communs                                                              */
 /* -------------------------------------------------------------------------- */
@@ -16,10 +18,14 @@ uniform vec2  uCamTex;    // position caméra (x replié) : ancre les textures a
 uniform float uHalfH;     // demi-hauteur visible, en unités monde
 uniform float uBaseH;     // demi-hauteur de référence (zoom neutre)
 uniform float uAspect;
-uniform int   uStyleA;    // style courant
-uniform int   uStyleB;    // style suivant
-uniform float uMix;       // fondu A -> B
-uniform vec4  uProg;      // progression locale dans chaque style
+uniform int   uStyleA;    // tableau à gauche de la frontière
+uniform int   uStyleB;    // tableau à droite
+uniform float uSeam;      // x de la frontière entre deux tableaux, relatif à la caméra
+uniform float uSeamOn;    // 1 quand la frontière est à l'écran
+uniform float uProgA;     // progression dans le tableau courant (0..1)
+uniform float uSeedA;     // graines des tableaux engendrés
+uniform float uSeedB;
+uniform float uGrace;     // état de grâce (0..1)
 uniform float uFever;     // synesthésie de vitesse (0..1)
 uniform float uAlt;       // stratosphère (0..1)
 uniform vec3  uBands;     // énergie audio grave / médium / aigu
@@ -28,6 +34,12 @@ uniform vec2  uPlayer;    // position de l'esprit, relative à la caméra
 uniform float uSpeed;
 uniform float uAmp;       // amplitude locale des vagues
 uniform float uRadiance;
+
+// contexte du tableau en cours d'évaluation
+float gProg;
+float gSeed;
+float gSlope;
+float gM;
 `;
 
 const NOISE = /* glsl */ `
@@ -126,10 +138,11 @@ vec3 kPal(float h){
 `;
 
 const MORPH = /* glsl */ `
-// Masque de fondu : la nouvelle peinture « boit » l'ancienne comme une tache qui s'étale
-float morphMask(vec2 p){
-  float n = clamp(0.5 + 0.55*fbm3(p*0.045 + 3.7), 0.0, 1.0);
-  return smoothstep(-0.22, 0.22, (uMix*1.44 - 0.22) - n);
+// Frontière entre deux tableaux : une ligne verticale du monde dont le bord bave
+// comme une peinture fraîche. Identique pour tous les plans : le cadre la recouvre.
+float seamMask(float lx, float wy){
+  float bleed = 1.3*snoise(vec2(wy*0.16, 3.7)) + 0.5*snoise(vec2(wy*0.7, 9.1)) + 0.18*snoise(vec2(wy*2.6, 1.3));
+  return smoothstep(-0.25, 0.25, lx - uSeam + bleed);
 }
 `;
 
@@ -146,7 +159,7 @@ void main(){
 }
 `;
 
-export const SKY_FRAG = UNIFORMS + NOISE + MORPH + /* glsl */ `
+export const SKY_FRAG = UNIFORMS + NOISE + MORPH + DECOR_COMMON + /* glsl */ `
 varying vec2 vLocal;
 
 /* ------------------------------ MONET ------------------------------------ */
@@ -170,7 +183,7 @@ vec3 monetTint(vec3 c, float r){
 }
 
 vec3 skyMonet(vec2 q, vec2 off){
-  float tp = clamp((uProg.x + 0.28)/1.28, 0.0, 1.0);
+  float tp = gProg;
   vec2 sun = vec2(mix(0.62,-0.62,tp)*uBaseH*uAspect, 5.5) + off;
   // brume : distorsion de domaine
   vec2 w = q*vec2(0.05,0.11) + vec2(uTime*0.006, 0.0);
@@ -246,7 +259,7 @@ vec3 skyVanGogh(vec2 q, vec2 off){
   vec2 gS, gB; float glowS, glowB;
   float bS = vgBumps(p, 1.5, 0.30, 3.0, gS, glowS);   // étoiles
   float bB = vgBumps(p, 5.3, 1.35, 41.0, gB, glowB);  // grandes volutes
-  float tp = clamp((uProg.y + 0.28)/1.28, 0.0, 1.0);
+  float tp = gProg;
   vec2 mc = (vec2(mix(0.66,-0.25,tp)*uBaseH*uAspect, 8.5) + off)*0.115;
   vec2 dm = p - mc;
   float em = exp(-dot(dm,dm)/0.2025);
@@ -303,7 +316,7 @@ vec3 skyHokusai(vec2 q, vec2 off){
   col = mix(col, vec3(0.36,0.32,0.34), smoothstep(0.030,0.006,abs(cl - 0.13))*0.55*inSky);
 
   // mont Fuji
-  float tp = clamp((uProg.z + 0.28)/1.28, 0.0, 1.0);
+  float tp = gProg;
   float fx = so.x - mix(0.70,-0.70,tp)*uBaseH*uAspect;
   float ridge = 6.5*pow(max(0.0, 1.0 - abs(fx)/11.0), 1.7);
   ridge = min(ridge, 5.9 + 0.12*snoise(vec2(fx*2.0, 3.0)));
@@ -421,7 +434,9 @@ vec3 skyKandinsky(vec2 q, vec2 off){
   return col;
 }
 
+` + DECOR_SKY + DECOR_LAYERS + /* glsl */ `
 vec3 skyStyle(int s, vec2 q, vec2 off){
+  if(s >= 4) return decorSky(s, q, off);
   if(s == 0) return skyMonet(q, off);
   if(s == 1) return skyVanGogh(q, off);
   if(s == 2) return skyHokusai(q, off);
@@ -430,9 +445,10 @@ vec3 skyStyle(int s, vec2 q, vec2 off){
 
 /* -------------------------- PLANS LOINTAINS ------------------------------ */
 
-// Silhouette d'un plan : (hauteur -1..1+, crête 0..1)
-vec2 layerShape(int s, float x, float seed, int i){
+// Silhouette d'un plan : (hauteur, crête 0..1 ou étiquette d'objet > 1.5, latéral)
+vec3 layerShape(int s, float x, float seed, int i){
   float base = 0.55*sin(x*0.071 + seed) + 0.30*sin(x*0.163 + seed*2.3) + 0.15*sin(x*0.37 + seed*4.1);
+  if(s >= 4) return decorShape(s, x, seed, i, base);
   float h;
   if(s == 0){
     // masses de feuillage arrondies
@@ -459,10 +475,10 @@ vec2 layerShape(int s, float x, float seed, int i){
     float semi = sqrt(max(0.0, 1.0 - pow(fract(x*0.045 + seed)*2.0 - 1.0, 2.0)))*2.0 - 1.0;
     h = mix(tri, semi, step(0.5, fract(seed*0.618)))*0.9 + 0.1*base;
   }
-  return vec2(h, clamp(h*0.5 + 0.5, 0.0, 1.0));
+  return vec3(h, clamp(h*0.5 + 0.5, 0.0, 1.0), 0.0);
 }
 
-// Géométrie d'un plan : (couverture, profondeur sous la crête, crête, -)
+// Géométrie d'un plan : (couverture, profondeur sous la crête, crête / étiquette, latéral)
 vec4 layerGeo(int i, out vec2 lq){
   float d    = (i == 0) ? 0.72 : (i == 1) ? 0.52 : 0.32;   // éloignement
   float base = (i == 0) ? 2.90 : (i == 1) ? 2.85 : 2.60;
@@ -472,10 +488,17 @@ vec4 layerGeo(int i, out vec2 lq){
   float seed = float(i)*2.37 + 0.6;
   lq = vLocal*pow(uBaseH/uHalfH, d) + uCamTex*(1.0 - d);
   float x = lq.x*fsc;
-  vec2 sh = layerShape(uStyleA, x, seed, i);
-  if(uMix > 0.001) sh = mix(sh, layerShape(uStyleB, x, seed, i), uMix);
+  vec3 sh = layerShape(uStyleA, x, seed, i);
+  float sf = softOf(uStyleA);
+  if(uSeamOn > 0.5){
+    // les silhouettes se rejoignent en douceur de part et d'autre de la frontière
+    float mw = smoothstep(-9.0, 9.0, vLocal.x - uSeam);
+    sh = mix(sh, layerShape(uStyleB, x, seed, i), mw);
+    sf = mix(sf, softOf(uStyleB), mw);
+  }
+  soft *= sf;
   float dep = base + amp*sh.x - lq.y;
-  return vec4(smoothstep(-soft, soft, dep), dep, sh.y, 0.0);
+  return vec4(smoothstep(-soft, soft, dep), dep, sh.y, sh.z);
 }
 
 vec3 monetLeaf(int i, vec2 c, float rnd, float py){
@@ -531,7 +554,8 @@ vec3 layerKandinsky(int i, vec2 p){
   return col*(0.97 + 0.04*vnoise(p*5.0));
 }
 
-vec3 layerStyle(int s, int i, vec2 p, float crest){
+vec3 layerStyle(int s, int i, vec2 p, float crest, float lat){
+  if(s >= 4) return decorLayer(s, i, p, crest, lat);
   if(s == 0) return layerMonet(i, p);
   if(s == 1) return layerVanGogh(i, p);
   if(s == 2) return layerHokusai(i, p, crest);
@@ -540,11 +564,9 @@ vec3 layerStyle(int s, int i, vec2 p, float crest){
 
 vec3 layerColor(int i, vec2 lq, vec4 g){
   vec2 p = vec2(lq.x, g.y);
-  vec3 c = layerStyle(uStyleA, i, p, g.z);
-  if(uMix > 0.001){
-    float m = morphMask(lq + float(i)*13.0);
-    if(m > 0.001) c = mix(c, layerStyle(uStyleB, i, p, g.z), m);
-  }
+  vec3 c = vec3(0.0);
+  if(gM < 0.999){ gSeed = uSeedA; c = layerStyle(uStyleA, i, p, g.z, g.w); }
+  if(gM > 0.001){ gSeed = uSeedB; c = mix(c, layerStyle(uStyleB, i, p, g.z, g.w), gM); }
   return c;
 }
 
@@ -555,6 +577,8 @@ void main(){
   vec2 q = sp + par;
   vec2 off = vec2(par.x, 0.0);
 
+  gM = (uSeamOn > 0.5) ? seamMask(vLocal.x, vLocal.y + uCamTex.y) : 0.0;
+
   vec2 q0, q1, q2;
   vec4 g0 = layerGeo(0, q0);
   vec4 g1 = layerGeo(1, q1);
@@ -563,13 +587,17 @@ void main(){
 
   vec3 col = vec3(0.0);
   if(cover < 0.999){
-    float m = (uMix > 0.001) ? morphMask(q) : 0.0;
+    float m = gM;
+    gProg = uProgA; gSeed = uSeedA;
     col = skyStyle(uStyleA, q, off);
-    if(uMix > 0.001) col = mix(col, skyStyle(uStyleB, q, off), m);
+    if(uSeamOn > 0.5){
+      gProg = 0.0; gSeed = uSeedB;
+      col = mix(col, skyStyle(uStyleB, q, off), m);
+    }
 
-    // formes synesthésiques : biome Kandinsky, ou ivresse de vitesse partout ailleurs
+    // formes synesthésiques : tableau de Kandinsky, ou ivresse de vitesse partout ailleurs
     float wK = ((uStyleA == 3) ? (1.0 - m) : 0.0) + ((uStyleB == 3) ? m : 0.0);
-    float kw = max(wK, uFever*0.9);
+    float kw = max(wK, max(uFever, uGrace)*0.9);
     if(kw > 0.01){
       vec4 ks = kandShapes(q);
       col = col*(1.0 - ks.a*kw) + ks.rgb*kw;
@@ -630,7 +658,7 @@ export const OCCLUDER_FRAG = /* glsl */ `
 void main(){ gl_FragColor = vec4(0.0); }
 `;
 
-export const TERRAIN_FRAG = UNIFORMS + NOISE + MORPH + /* glsl */ `
+export const TERRAIN_FRAG = UNIFORMS + NOISE + MORPH + DECOR_COMMON + /* glsl */ `
 varying float vX;
 varying vec3 vData;
 varying vec2 vRel;
@@ -788,7 +816,9 @@ vec3 terrKandinsky(vec2 p, float hn){
   return col;
 }
 
+` + DECOR_TERRAIN + /* glsl */ `
 vec3 terrStyle(int s, vec2 p, float hn){
+  if(s >= 4) return decorTerrain(s, p, hn);
   if(s == 0) return terrMonet(p, hn);
   if(s == 1) return terrVanGogh(p, hn);
   if(s == 2) return terrHokusai(p, hn);
@@ -805,14 +835,20 @@ void main(){
   float body = smoothstep(-aa, aa, d2);
   vec2 p = vec2(vX, max(d2, 0.0));
 
-  float m = (uMix > 0.001) ? morphMask(vec2(vX, vRel.y + uCamTex.y)) : 0.0;
+  gSlope = vData.y;
+  float m = (uSeamOn > 0.5) ? seamMask(vRel.x, vRel.y + uCamTex.y) : 0.0;
+  gSeed = uSeedA;
   vec3 col = terrStyle(uStyleA, p, hn);
-  if(uMix > 0.001) col = mix(col, terrStyle(uStyleB, p, hn), m);
+  if(uSeamOn > 0.5){
+    gSeed = uSeedB;
+    col = mix(col, terrStyle(uStyleB, p, hn), m);
+  }
 
   // ivresse de vitesse : la géométrie contamine la vague
-  if(uFever > 0.01 && uStyleA != 3){
+  float fev = max(uFever, uGrace);
+  if(fev > 0.01 && uStyleA != 3){
     float veil = smoothstep(0.25,0.75, 0.5 + 0.5*snoise(vec2(vX*0.07 - uTime*0.4, dep*0.3)));
-    col = mix(col, terrKandinsky(p, hn), uFever*0.55*veil);
+    col = mix(col, terrKandinsky(p, hn), fev*0.55*veil);
   }
 
   // l'esprit éclaire la peinture
@@ -847,12 +883,13 @@ void main(){
 }
 `;
 
-export const RIBBON_FRAG = UNIFORMS + NOISE + MORPH + /* glsl */ `
+export const RIBBON_FRAG = UNIFORMS + NOISE + MORPH + DECOR_COMMON + DECOR_RIBBON + /* glsl */ `
 varying vec4 vRib;
 varying float vX;
 varying vec2 vRel;
 
 vec3 ribStyle(int s, vec2 p, float v, float n1, float n2, float seed){
+  if(s >= 4) return decorRibbon(s, p, v, n1, n2, seed);
   if(s == 0){
     // Monet : glycine et menthe, rehauts crème
     vec3 c = mix(vec3(0.80,0.66,0.90), vec3(0.62,0.80,0.80), smoothstep(-0.5,0.6,n2)*0.7);
@@ -894,8 +931,12 @@ void main(){
   float a = top*smoothstep(1.0,0.72, v + 0.22*n1);
   a *= smoothstep(0.0,0.06, min(t, 1.0 - t) + 0.03*n1);
 
+  gSeed = uSeedA;
   vec3 col = ribStyle(uStyleA, p, v, n1, n2, seed);
-  if(uMix > 0.001) col = mix(col, ribStyle(uStyleB, p, v, n1, n2, seed), morphMask(vec2(vX, vRel.y + uCamTex.y)));
+  if(uSeamOn > 0.5){
+    gSeed = uSeedB;
+    col = mix(col, ribStyle(uStyleB, p, v, n1, n2, seed), seamMask(vRel.x, vRel.y + uCamTex.y));
+  }
   col *= 1.0 + impasto((0.6 + 0.4*n1)*smoothstep(1.0,0.6,v), p)*0.35;
 
   // rail de lumière : signale la surface de glisse
@@ -907,6 +948,42 @@ void main(){
   col += vec3(1.0,0.70,0.28)*exp(-dot(dl,dl)*0.05)*0.22*(0.6 + uRadiance);
 
   gl_FragColor = vec4(col, a);
+}
+`;
+
+/* -------------------------------------------------------------------------- */
+/*  LE CADRE : montant doré que l'on franchit pour entrer dans la toile suivante */
+/* -------------------------------------------------------------------------- */
+
+export const FRAME_VERT = /* glsl */ `
+uniform vec2 uCamTex;
+varying vec2 vF;            // (travers -1..1, hauteur monde)
+void main(){
+  vec4 w = modelMatrix*vec4(position, 1.0);
+  vF = vec2(position.x*2.0, w.y + uCamTex.y);
+  gl_Position = projectionMatrix*viewMatrix*w;
+}
+`;
+
+export const FRAME_FRAG = UNIFORMS + NOISE + /* glsl */ `
+varying vec2 vF;
+void main(){
+  float x = vF.x, y = vF.y;
+  float ax = abs(x);
+  // moulure : gorge centrale bombée, deux baguettes, rinceau et perles sculptés
+  float h = 0.5 + 0.5*cos(clamp(x/0.62, -1.0, 1.0)*PI);
+  h += 0.30*smoothstep(0.10,0.0,abs(ax - 0.55));
+  float vine = smoothstep(0.10,0.02, abs(x - 0.30*sin(y*1.7)));
+  float leafs = smoothstep(0.30,0.05, length(vec2(x + 0.30*sin(y*1.7 + 1.57), fract(y*0.54) - 0.5)*vec2(3.0,1.6)));
+  float beads = smoothstep(0.42,0.20, length(vec2((ax - 0.55)*7.0, fract(y*1.3) - 0.5)));
+  h += 0.22*vine + 0.25*leafs + 0.22*beads;
+  float light = clamp(0.30 + 0.62*h - 0.30*x, 0.0, 1.4);
+  vec3 col = mix(vec3(0.27,0.14,0.04), vec3(0.94,0.70,0.25), smoothstep(0.1,1.0,light));
+  col = mix(col, vec3(1.45,1.20,0.68), smoothstep(1.0,1.3,light)*0.85);
+  col *= 0.90 + 0.12*snoise(vec2(x*3.0, y*9.0));
+  float post = smoothstep(0.66,0.62,ax);
+  float shadow = smoothstep(1.0,0.62,ax)*0.42;
+  gl_FragColor = vec4(mix(vec3(0.10,0.05,0.02), col, post), max(post, shadow));
 }
 `;
 
@@ -926,6 +1003,7 @@ export const SPIRIT_FRAG = UNIFORMS + NOISE + /* glsl */ `
 uniform float uWing;     // ailes déployées (vol plané)
 uniform float uDive;     // plongeon (compression)
 uniform float uSquash;   // écrasement à l'impact
+uniform float uGhost;    // invulnérabilité : la silhouette clignote
 varying vec2 vP;
 
 float sdSeg(vec2 p, vec2 a, vec2 b, float ra, float rb){
@@ -963,19 +1041,20 @@ void main(){
   float inner = clamp(-d/0.28, 0.0, 1.0);
 
   vec3 gold = vec3(1.0,0.74,0.26);
-  vec3 hot  = vec3(2.7,2.25,1.5);
-  vec3 ink  = vec3(0.30,0.15,0.03);
+  vec3 hot  = vec3(1.22,1.02,0.66);
+  vec3 ink  = vec3(0.24,0.11,0.02);
   float mar = snoise(wp*4.5 + vec2(-t*1.5, 0.0));           // marbrure d'encre en mouvement
   vec3 col = mix(gold*(0.85 + 0.3*mar), hot, smoothstep(0.35,1.0, inner + 0.15*mar));
-  col = mix(ink, col, smoothstep(0.0,0.10,-d));              // cerne d'encre sépia
+  col = mix(ink, col, smoothstep(0.02,0.13,-d));             // cerne d'encre sépia, épais : la silhouette prime
 
   float dd = max(d, 0.0);
-  float glow = exp(-dd*3.2)*(0.55 + 0.45*uRadiance) + exp(-dd*0.9)*0.12;
-  vec3 halo = vec3(1.0,0.66,0.22)*glow*(1.0 - fill);
+  float glow = exp(-dd*5.5)*(0.26 + 0.10*uRadiance);
+  vec3 halo = vec3(1.0,0.58,0.16)*glow*(1.0 - fill);
 
   // voile d'encre : détache la silhouette des fonds clairs
-  float veil = exp(-dd*4.5)*0.42*(1.0 - fill);
+  float veil = exp(-dd*4.5)*0.50*(1.0 - fill);
   float fade = smoothstep(2.35,1.6,length(vP));
+  fade *= mix(1.0, 0.30 + 0.70*step(0.5, fract(uTime*7.0)), uGhost);
   gl_FragColor = vec4((col*fill + halo + ink*0.5*veil)*fade, max(fill, veil)*fade);    // alpha prémultiplié
 }
 `;
@@ -1002,13 +1081,13 @@ void main(){
   float w = smoothstep(0.0,0.35, edge + 0.25*n*u);
   float core = smoothstep(0.35,1.0,edge);
   vec3 gold = vec3(1.0,0.72,0.24);
-  vec3 hot  = vec3(2.0,1.6,1.0);
+  vec3 hot  = vec3(1.15,0.92,0.52);
   vec3 ink  = vec3(0.33,0.17,0.04);
   vec3 col = mix(ink, gold, smoothstep(0.05,0.45, edge + 0.2*n));
-  col = mix(col, hot, core*core*(1.0 - u)*(0.5 + 0.5*uRadiance));
+  col = mix(col, hot, core*core*(1.0 - u)*0.7);
   float a = w*pow(1.0 - u, 0.8);
   a *= smoothstep(-0.7,-0.2, n + (1.0 - u)*1.6 - 0.6);       // l'encre se délite en fin de ruban
-  gl_FragColor = vec4(col*a, a*0.9);
+  gl_FragColor = vec4(col*a, a);
 }
 `;
 

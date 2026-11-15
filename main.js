@@ -259,7 +259,7 @@ function frame(now) {
   pu.uTime.value = now / 1000;
   pu.uAberr.value = 0.0016 + 0.0022 * clamp(v.speed / 60, 0, 1) + 0.002 * world.fever + 0.012 * aberrPulse;
   pu.uFlash.value = flash;
-  bloom.strength = 0.6 + 0.3 * aberrPulse + 0.1 * world.radiance;
+  bloom.strength = 0.6 + 0.3 * aberrPulse;
 
   composer.render();
 }
