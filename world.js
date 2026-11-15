@@ -208,7 +208,6 @@ export class World {
       uProgA: { value: 0 },
       uSeedA: { value: 0 },
       uSeedB: { value: 0 },
-      uFever: { value: 0 },
       uAlt: { value: 0 },
       uBands: { value: new THREE.Vector3() },
       uPulse: { value: 0 },
@@ -1346,7 +1345,6 @@ export class World {
     u.uHalfH.value = cam.viewH;
     u.uBaseH.value = cam.baseH;
     u.uAspect.value = cam.aspect;
-    u.uFever.value = this.fever;
     u.uAlt.value = this.altF;
     u.uBands.value.set(audio.bands[0], audio.bands[1], audio.bands[2]);
     u.uPulse.value = audio.pulse;

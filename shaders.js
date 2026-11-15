@@ -25,7 +25,6 @@ uniform float uSeamOn;    // 1 quand la frontière est à l'écran
 uniform float uProgA;     // progression dans le tableau courant (0..1)
 uniform float uSeedA;     // graines des tableaux engendrés
 uniform float uSeedB;
-uniform float uFever;     // synesthésie de vitesse (0..1)
 uniform float uAlt;       // stratosphère (0..1)
 uniform vec3  uBands;     // énergie audio grave / médium / aigu
 uniform float uPulse;     // impulsion des notes
@@ -617,12 +616,11 @@ void main(){
       col = mix(col, skyStyle(uStyleB, q, off), m);
     }
 
-    // formes synesthésiques : tableau de Kandinsky, ou ivresse de vitesse partout ailleurs
+    // formes synesthésiques du tableau de Kandinsky
     float wK = ((uStyleA == 3) ? (1.0 - m) : 0.0) + ((uStyleB == 3) ? m : 0.0);
-    float kw = max(wK, uFever*0.9);
-    if(kw > 0.01){
+    if(wK > 0.01){
       vec4 ks = kandShapes(q);
-      col = col*(1.0 - ks.a*kw) + ks.rgb*kw;
+      col = col*(1.0 - ks.a*wK) + ks.rgb*wK;
     }
 
     // stratosphère : courants ascendants et éclats
@@ -865,13 +863,6 @@ void main(){
   if(uSeamOn > 0.5){
     gSeed = uSeedB;
     col = mix(col, terrStyle(uStyleB, p, hn), m);
-  }
-
-  // ivresse de vitesse : la géométrie contamine la vague
-  float fev = uFever;
-  if(fev > 0.01 && uStyleA != 3){
-    float veil = smoothstep(0.25,0.75, 0.5 + 0.5*snoise(vec2(vX*0.07 - uTime*0.4, dep*0.3)));
-    col = mix(col, terrKandinsky(p, hn), fev*0.55*veil);
   }
 
   // l'esprit éclaire la peinture
