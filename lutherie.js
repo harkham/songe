@@ -111,16 +111,27 @@ function corde(sr, f0, o, rand, pos) {
   const L = N + 4096, exc = new Float32Array(L);
   const apex = clamp(Math.round(pos * N), 1, N - 1);
   const haut = (N - apex) / N, bas = -apex / N;           // créneau de moyenne nulle (attaque à l'ongle)
-  let moy = 0;
-  for (let i = 0; i < N; i++) {
-    const tri = i < apex ? i / apex : (N - i) / (N - apex);
-    exc[i] = (1 - o.ongle) * (tri - 0.5) + o.ongle * (i < apex ? haut : bas) + o.bruit * (rand() * 2 - 1);
-    moy += exc[i];
+  if (o.marteau) {
+    // corde frappée : le marteau feutré donne une impulsion ronde, plus large dans le grave ; un
+    // second choc, plus bref, donne un peu de netteté. L'onde repart du point de frappe dans les
+    // deux sens : sa réflexion revient en opposition (c'est ce qui creuse certains harmoniques).
+    const w = Math.max(4, Math.round(sr * o.marteau * Math.pow(261.6 / f0, 0.35)));
+    const w2 = Math.max(2, Math.round(w / 4));
+    for (let i = 0; i < w && i < L; i++) exc[i] = 0.5 - 0.5 * Math.cos(TAU * i / w);
+    for (let i = 0; i < w2 && i < L; i++) exc[i] += o.eclat * (0.5 - 0.5 * Math.cos(TAU * i / w2));
+    for (let i = L - 1; i >= apex; i--) exc[i] -= exc[i - apex];
+  } else {
+    let moy = 0;
+    for (let i = 0; i < N; i++) {
+      const tri = i < apex ? i / apex : (N - i) / (N - apex);
+      exc[i] = (1 - o.ongle) * (tri - 0.5) + o.ongle * (i < apex ? haut : bas) + o.bruit * (rand() * 2 - 1);
+      moy += exc[i];
+    }
+    moy /= N;
+    for (let i = 0; i < N; i++) exc[i] -= moy;
+    passeBas1(exc, sr, o.durete);
+    passeBas1(exc, sr, o.durete);
   }
-  moy /= N;
-  for (let i = 0; i < N; i++) exc[i] -= moy;
-  passeBas1(exc, sr, o.durete);
-  passeBas1(exc, sr, o.durete);
   for (const [f, q, db] of o.caisse ?? []) biquad(exc, sr, 'peaking', f, q, db);
   if (o.coupe) biquad(exc, sr, 'lowpass', o.coupe, 0.6);
   biquad(exc, sr, 'highpass', 30, 0.7);
@@ -168,6 +179,13 @@ function pincee(sr, f0, o, rand) {
     // seconde corde à peine désaccordée : le son s'élargit et bat doucement
     const b = corde(sr, f0 * Math.pow(2, o.double / 1200), o, rand, o.pos * 1.3);
     for (let i = 0; i < out.length && i < b.length; i++) out[i] = out[i] * 0.72 + b[i] * 0.42;
+  }
+  if (o.choeur) {
+    // piano : trois cordes par note, jamais tout à fait à l'unisson ; leur battement fait vivre la tenue
+    for (const [cents, gain] of o.choeur) {
+      const b = corde(sr, f0 * Math.pow(2, cents / 1200), o, rand, o.pos);
+      for (let i = 0; i < out.length && i < b.length; i++) out[i] += b[i] * gain;
+    }
   }
   if (o.pli) out = plier(out, sr, o.pli);
   if (o.coup) {
@@ -235,7 +253,7 @@ function lames(sr, f0, o, rand) {
 
 // Deux paires porteuse/modulante : le corps de la note (rapport 1:1, dont l'indice retombe vite :
 // l'attaque « aboie » puis s'arrondit) et la tine (modulante très aiguë, qui ne dure qu'un instant)
-function piano(sr, f0, o) {
+function pianoElectrique(sr, f0, o) {
   const t60 = tenue(o, f0);
   const n = Math.ceil(sr * Math.min(o.long ?? 6, t60 + 0.2));
   const out = new Float32Array(n);
@@ -336,6 +354,12 @@ export const INSTRUMENTS = {
     pos: 0.28, ongle: 0.08, bruit: 0.05, durete: 1200, caisse: [[95, 1.2, 3.5], [185, 1.2, 3]],
     coup: 0.22, coupF: 140, coupe: 2400, demi: true,
   },
+  // piano feutré : cordes frappées par un marteau doux, trois cordes par note
+  piano: {
+    type: 'corde', t60: 7.5, fref: 220, pente: 0.6, t60min: 2.2, t60max: 9, long: 6, aigu: 0.22,
+    pos: 0.12, marteau: 0.0011, eclat: 0.3, choeur: [[1.3, 0.8], [-1.7, 0.7]],
+    caisse: [[115, 1, 2], [250, 1, 2.5], [470, 1.2, 1.5]], coup: 0.1, coupF: 320, coupe: 5200, demi: true,
+  },
   // --- lames et tines
   kalimba: {
     type: 'lames', t60: 2.4, fref: 440, pente: 0.4, t60min: 0.9, t60max: 3.5,
@@ -363,7 +387,7 @@ export const INSTRUMENTS = {
     clic: [0.28, 600, 0.8, 9], coupe: 5000, demi: true,
   },
   // --- piano électrique
-  rhodes: { type: 'piano', t60: 5, fref: 220, pente: 0.45, t60min: 1.6, t60max: 6.5, long: 5, indice: 1.25, ti: 0.3, tine: 0.13, coupe: 5000, demi: true },
+  rhodes: { type: 'fm', t60: 5, fref: 220, pente: 0.45, t60min: 1.6, t60max: 6.5, long: 5, indice: 1.25, ti: 0.3, tine: 0.13, coupe: 5000, demi: true },
 };
 
 // Percussions : pas de hauteur de note, un simple nom
@@ -383,7 +407,7 @@ export function rendre(nom, midi, srMoteur) {
   const o = INSTRUMENTS[nom];
   const sr = o.demi ? srMoteur / 2 : srMoteur;
   const f0 = mtof(midi), rand = alea(midi * 7919 + nom.length * 104729);
-  const data = o.type === 'corde' ? pincee(sr, f0, o, rand) : o.type === 'lames' ? lames(sr, f0, o, rand) : piano(sr, f0, o);
+  const data = o.type === 'corde' ? pincee(sr, f0, o, rand) : o.type === 'lames' ? lames(sr, f0, o, rand) : pianoElectrique(sr, f0, o);
   return { data: fondu(normaliser(data), sr), sr };
 }
 
