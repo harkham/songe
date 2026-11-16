@@ -1,33 +1,54 @@
-// partition.js — La musique du voyage, écrite comme des « Tableaux d'une exposition » : un seul
-// thème, une berceuse qui monte et redescend comme les collines de la toile, et douze variations,
-// une par peintre. Le plan des tonalités raconte le voyage : on part de ré majeur (Monet), on
-// s'éloigne (la nuit de Van Gogh, le Japon d'Hokusai, l'angoisse de Munch, la tempête de Turner
-// qui s'ouvre sur la lumière), et l'on revient en ré majeur pour Pollock, avec tous les
-// instruments rencontrés en chemin.
+// partition.js — La musique du voyage : un air, et douze façons de le rêver.
 //
-// Le thème n'emploie que cinq degrés (1, 2, 3, 5, 6) : chaque tableau dit à quelles notes ils
-// correspondent chez lui, si bien que la même mélodie devient majeure, mineure ou japonaise.
+// L'air tient en huit mesures (partie A) : trois notes qui montent, une note longue, un petit
+// tour, et la même figure reprise plus bas, puis plus haut. Une seconde partie de huit mesures
+// (B) lui répond. Il est écrit en degrés de la gamme (1 à 7) : chaque tableau dit quelle gamme
+// est la sienne, si bien que le même air devient majeur chez Monet, mineur dans la nuit de
+// Van Gogh, japonais chez Hokusai. Le rythme, lui, ne change jamais : c'est lui qu'on retient.
+//
+// Le plan des tonalités raconte le voyage : on part de ré majeur, on s'éloigne, et l'on revient en
+// ré majeur pour Pollock.
 
 /* -------------------------------------------------------------------------- */
-/*  Le thème : seize mesures                                                   */
+/*  L'air                                                                      */
 /* -------------------------------------------------------------------------- */
 
-// Une cellule par mesure. LC : une longue puis une courte ; P : une note pleine ; T : trois notes.
-// Degrés : 1, 2, 3, 5, 6, et 8 pour le 1 de l'octave au-dessus.
-export const THEME = [
-  ['LC', 5, 6], ['P', 3], ['LC', 2, 3], ['P', 5], ['LC', 5, 6], ['P', 8], ['T', 6, 5, 3], ['P', 2],
-  ['LC', 5, 6], ['P', 3], ['LC', 2, 3], ['P', 5], ['LC', 6, 8], ['LC', 5, 3], ['P', 2], ['P', 1],
-];
-const DEGRE = { 1: [0, 0], 2: [1, 0], 3: [2, 0], 5: [3, 0], 6: [4, 0], 8: [0, 12] };   // rang dans la gamme, octave
+// Grille de croches : huit pas par mesure. Une note : [pas, durée, degré] ; 8 et 9 sont les
+// degrés 1 et 2 de l'octave au-dessus.
+const AIR = {
+  A: [
+    [[0, 3, 6], [3, 1, 5], [4, 2, 3], [6, 2, 5]],                 // la — sol mi — sol
+    [[0, 5, 2], [5, 1, 2], [6, 1, 3], [7, 1, 4]],                 // ré ——          ré mi fa
+    [[0, 3, 5], [3, 1, 3], [4, 2, 2], [6, 2, 3]],                 // sol — mi ré — mi
+    [[0, 5, 1], [5, 1, 3], [6, 1, 4], [7, 1, 5]],                 // do ——          mi fa sol
+    [[0, 3, 6], [3, 1, 5], [4, 2, 3], [6, 2, 5]],                 // la — sol mi — sol
+    [[0, 3, 7], [3, 1, 6], [4, 2, 5], [6, 2, 9]],                 // si — la sol — ré'
+    [[0, 4, 8], [4, 2, 5], [6, 2, 3]],                            // do' —— sol — mi
+    [[0, 5, 1]],                                                  // do ——
+  ],
+  B: [
+    [[0, 4, 8], [4, 2, 7], [6, 2, 6]],                            // do' —— si la
+    [[0, 6, 5], [6, 2, 3]],                                       // sol ——— mi
+    [[0, 4, 6], [4, 2, 5], [6, 2, 4]],                            // la —— sol fa
+    [[0, 5, 3], [5, 1, 5], [6, 1, 6], [7, 1, 7]],                 // mi ——          sol la si
+    [[0, 4, 8], [4, 2, 7], [6, 2, 6]],                            // do' —— si la
+    [[0, 6, 5], [6, 2, 7]],                                       // sol ——— si
+    [[0, 6, 6], [6, 2, 8]],                                       // la ——— do'
+    [[0, 5, 9]],                                                  // ré' ——
+  ],
+  // la levée : trois croches à la fin de la mesure qui précède la partie
+  levee: { A: [[5, 1, 3], [6, 1, 4], [7, 1, 5]], B: [[5, 1, 5], [6, 1, 6], [7, 1, 7]] },
+};
 
-// Nuances de la phrase : elle enfle vers la treizième mesure, puis se pose
-export const NUANCES = [0.82, 0.86, 0.9, 0.94, 0.98, 1.0, 0.95, 0.86, 0.86, 0.9, 0.95, 1.0, 1.05, 1.0, 0.9, 0.82];
+// Nuances de la phrase, mesure par mesure : elle enfle vers la sixième, puis se pose
+export const NUANCES = [0.9, 0.86, 0.92, 0.86, 0.94, 1.02, 1.0, 0.86];
 
 /* -------------------------------------------------------------------------- */
 /*  Accords                                                                    */
 /* -------------------------------------------------------------------------- */
 
 const NOTES = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+const NOMS = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 function classe(nom) {
   let v = NOTES[nom[0]];
   for (const c of nom.slice(1)) v += c === '#' ? 1 : -1;
@@ -38,23 +59,32 @@ function classe(nom) {
 const QUALITES = {
   '': [4, 7, 0, 7], 'm': [3, 7, 0, 7], '5': [7, 0, 7, 0], 'sus4': [5, 7, 0, 7],
   'maj7': [4, 11, 7, 7], 'maj9': [4, 11, 2, 7], 'maj7#11': [4, 6, 11, 2], '6/9': [4, 9, 2, 7], 'add9': [4, 2, 7, 0],
-  'm7': [3, 10, 7, 0], 'm9': [3, 10, 2, 7], 'm6': [3, 9, 7, 0], 'madd9': [3, 2, 7, 0],
-  '7': [4, 10, 7, 0], '9': [4, 10, 2, 7], '7sus4': [5, 10, 7, 0], '9sus4': [5, 10, 2, 7], '13sus': [5, 10, 9, 2],
+  'm7': [3, 10, 7, 0], 'm9': [3, 10, 2, 7], 'm6': [3, 9, 7, 0], 'madd9': [3, 2, 7, 0], 'm7b5': [3, 6, 10, 0],
+  '7': [4, 10, 7, 0], '9': [4, 10, 2, 7], '7sus4': [5, 10, 7, 0], '9sus4': [5, 10, 2, 7],
   'in': [1, 5, 6, 0],        // gamme « in » : la, si bémol, ré, mi bémol au-dessus de la
   'hira': [1, 5, 7, 0],      // hirajoshi : mi, fa, la, si
 };
+const SYMBOLE = /^([A-G][#b]?)(.*?)(?:\/([A-G][#b]?))?$/;
 
-export function lireAccord(sym) {
-  const m = /^([A-G][#b]?)(.*?)(?:\/([A-G][#b]?))?$/.exec(sym);
-  const q = QUALITES[m[2]];
+function lireAccord(sym) {
+  const m = SYMBOLE.exec(sym), q = QUALITES[m[2]];
   if (!q) throw new Error(`accord inconnu : ${sym}`);
   const fond = classe(m[1]);
   return { sym, fond, basse: m[3] ? classe(m[3]) : fond, classes: q.map((i) => (fond + i) % 12), tierce: q[0] };
 }
 
+// Transpose une suite d'accords écrite en do (ou en la mineur) dans un autre ton
+function transposer(syms, ton) {
+  const d = classe(ton);
+  return syms.map((sym) => {
+    const m = SYMBOLE.exec(sym);
+    return NOMS[(classe(m[1]) + d) % 12] + m[2] + (m[3] ? '/' + NOMS[(classe(m[3]) + d) % 12] : '');
+  });
+}
+
 // Dispose les accords : la basse dans sa fenêtre, quatre voix dans la leur, chacune au plus près
-// de l'accord précédent (les voix bougent peu, comme sous les doigts d'un harpiste)
-export function disposer(syms, fenBasse, fenVoix) {
+// de l'accord précédent (les voix bougent peu, comme sous les doigts d'un pianiste)
+function disposer(syms, fenBasse, fenVoix) {
   const out = [];
   let prec = null;
   for (const sym of syms) {
@@ -72,312 +102,264 @@ export function disposer(syms, fenBasse, fenVoix) {
     v.sort((x, y) => x - y);
     // pas de seconde serrée dans le grave, où elle bourdonne : la voix du bas passe au-dessus
     if (v[1] - v[0] < 3 && v[0] < 57) { v[0] += 12; v.sort((x, y) => x - y); }
-    prec = { sym, b, v, tierce: a.tierce, fond: a.fond };
+    prec = { sym, b, v, tierce: a.tierce };
     out.push(prec);
   }
   return out;
 }
 
+// Les deux harmonisations de base, écrites en do majeur et en la mineur.
+// Majeur : la « route royale » (IV, V, iii, vi), qui avance sans jamais se poser avant la fin.
+const MAJEUR = {
+  A: ['Fmaj9', 'G', 'Em7', 'Am7', 'Fmaj9', 'G', 'C6/9', 'C6/9'],
+  B: ['Am7', 'Em7', 'F6/9', 'Cmaj7', 'Am7', 'Em7', 'Fmaj9', 'G'],
+};
+const MINEUR = {
+  A: ['Dm7', 'Em7', 'C6/9', 'F6/9', 'Dm7', 'Em7', 'Am7', 'Amadd9'],
+  B: ['F6/9', 'C', 'Dm7', 'Am7', 'F6/9', 'C', 'Dm7', 'Em7'],
+};
+const majeur = (ton) => ({ A: transposer(MAJEUR.A, ton), B: transposer(MAJEUR.B, ton) });
+const mineur = (ton) => ({ A: transposer(MINEUR.A, NOMS[(classe(ton) + 3) % 12]), B: transposer(MINEUR.B, NOMS[(classe(ton) + 3) % 12]) });
+
 /* -------------------------------------------------------------------------- */
-/*  Les douze variations                                                       */
+/*  Les douze tableaux                                                         */
 /* -------------------------------------------------------------------------- */
 
 // Champs d'un tableau :
-//   ton, penta      tonique (classe de note) et les cinq notes du thème, en demi-tons au-dessus
-//   bpm, temps, div tempo de la pulsation, pulsations par mesure, pas par pulsation
-//   cellules        rythme des cellules du thème dans cette mesure : [pas d'attaque, durée en pas]
-//   accords         les seize mesures
-//   chant           qui chante le thème : instrument, note du degré 1, et éventuelle doublure
+//   ton, gamme      tonique et gamme : les sept degrés de l'air, en demi-tons au-dessus de la tonique
+//   bpm, ternaire   tempo de la noire ; ternaire : les croches sont balancées (trois pas par temps)
+//   accords         { A, B } : huit mesures chacune
+//   chant           qui joue l'air : instrument, note du degré 1, doublure éventuelle
 //   voix            l'accompagnement : chaque voix entre quand la toile est peinte à `de`
 //                   motif : [pas, source, force, durée] ; sources : B basse, Q sa quinte, T sa tierce,
 //                   P note d'approche de la mesure suivante, 0-3 voix de l'accord (grave → aigu),
-//                   R012 accord égrené, ^ une octave plus haut
+//                   R012 accord égrené
 //   perc            percussions : [pas, nom, force]
-//   nappe           cordes tenues : entrée, niveau, trémolo éventuel
-//   niveau          correction de volume du tableau (mesurée sur des rendus : tous sonnent à la même force)
+//   nappe           la nappe tenue : entrée, niveau, trémolo éventuel
+//   niveau          correction de volume du tableau
 //   salle           part de réverbération courte et longue
 //   ambiance        le lieu
-const MAJEUR = [0, 2, 4, 7, 9];
+const MAJ = [0, 2, 4, 5, 7, 9, 11], MIN = [0, 2, 3, 5, 7, 8, 10];
+
+// Main gauche du piano : d'abord la basse et une note ; puis un balancement en noires ; puis des croches
+const MAIN_GAUCHE = [
+  { de: 0, m: [[0, 'B', 0.5, 8], [4, '1', 0.3, 4]] },
+  { de: 0.45, m: [[0, 'B', 0.52, 8], [2, '1', 0.3, 3], [4, '2', 0.34, 3], [6, '1', 0.28, 2]] },
+  { de: 0.75, m: [[0, 'B', 0.54, 8], [1, '0', 0.24, 3], [2, '1', 0.3, 3], [3, '2', 0.32, 3], [4, '3', 0.34, 4], [5, '2', 0.28, 3], [6, '1', 0.3, 2], [7, '2', 0.26, 1]] },
+];
 
 export const TABLEAUX = [
-  /* I — Monet, « Jardin d'eau ». Le thème naît : une harpe seule, à la manière d'une gymnopédie. */
+  /* I — Monet, « Jardin d'eau ». L'air naît : un piano seul. */
   {
-    nom: 'Monet', ton: 'D', penta: MAJEUR, bpm: 63, temps: 3, div: 2,
-    cellules: { LC: [[0, 4], [4, 2]], P: [[0, 6]], T: [[0, 2], [2, 2], [4, 2]] },
-    accords: ['Dmaj7', 'Gmaj7', 'Dmaj9', 'Gmaj7', 'Bm7', 'Gmaj9', 'Em7', 'A7sus4', 'Dmaj7', 'Gmaj7', 'Dmaj9', 'F#m7', 'Gmaj9', 'Bm7', 'A7sus4', 'D6/9'],
-    fenetres: [[36, 47], [50, 64]],
-    chant: { inst: 'harpe', base: 62, double: { inst: 'flute', de: 0.78, octave: 0, gain: 0.5 } },
-    voix: [
-      { inst: 'harpe', de: 0.08, gain: 0.8, motifs: [
-        { de: 0, m: [[0, 'B', 0.6, 6], [2, 'R12', 0.45, 4]] },
-        { de: 0.42, m: [[0, 'B', 0.62, 6], [1, '0', 0.4, 5], [2, '1', 0.45, 4], [3, '2', 0.5, 3], [4, '3', 0.45, 2], [5, '2', 0.38, 1]] },
-      ] },
-    ],
-    nappe: { de: 0.6, gain: 0.55 },
-    gouttes: { inst: 'goutte', de: 0.1, chance: 0.12 },
-    salle: [0.25, 0.55], ambiance: 'eau',
+    nom: 'Monet', ton: 'D', gamme: MAJ, bpm: 76, accords: majeur('D'), fenetres: [[38, 49], [50, 64]],
+    chant: { inst: 'piano', base: 62, double: { inst: 'piano', de: 0.75, octave: 12, gain: 0.3 } },
+    voix: [{ inst: 'piano', de: 0.2, gain: 0.7, motifs: MAIN_GAUCHE }],
+    nappe: { de: 0.35, gain: 0.5 },
+    gouttes: { de: 0.1, chance: 0.1 },
+    salle: [0.2, 0.6], ambiance: 'eau',
   },
-  /* II — Klimt, « Sous-bois d'or ». Une valse lente : pizzicati, harpe, poussière d'or du célesta. */
+  /* II — Klimt, « Sous-bois d'or ». Le même air, plus chaud : une guitare accompagne le piano. */
   {
-    nom: 'Klimt', ton: 'G', penta: MAJEUR, bpm: 72, temps: 3, div: 2,
-    cellules: { LC: [[0, 4], [4, 2]], P: [[0, 6]], T: [[0, 2], [2, 2], [4, 2]] },
-    accords: ['Gmaj7', 'Cmaj7', 'Gmaj9', 'Cmaj7', 'Em7', 'Cmaj9', 'Am7', 'D7sus4', 'Gmaj7', 'Cmaj7', 'Gmaj9', 'Bm7', 'Cmaj9', 'G/B', 'Cm6', 'G6/9'],
-    fenetres: [[36, 47], [52, 66]],
-    chant: { inst: 'harpe', base: 67, double: { inst: 'celesta', de: 0.62, octave: 0, gain: 0.45 } },
-    voix: [
-      { inst: 'pizz', de: 0.08, gain: 0.8, motifs: [
-        { de: 0, m: [[0, 'B', 0.8, 2], [2, 'R12', 0.45, 2]] },
-        { de: 0.3, m: [[0, 'B', 0.85, 2], [2, 'R012', 0.5, 2], [4, 'R123', 0.42, 2]] },
-      ] },
-      { inst: 'harpe', de: 0.48, gain: 0.6, motifs: [{ de: 0, m: [[1, '1', 0.4, 3], [3, '2', 0.45, 3], [5, '3', 0.4, 3]] }] },
-    ],
-    nappe: { de: 0.52, gain: 0.6 },
-    salle: [0.3, 0.5], ambiance: 'feuilles',
+    nom: 'Klimt', ton: 'G', gamme: MAJ, bpm: 80, accords: majeur('G'), fenetres: [[38, 49], [50, 64]],
+    chant: { inst: 'piano', base: 67 },
+    voix: [{ inst: 'guitare', de: 0.2, gain: 0.7, motifs: [
+      { de: 0, m: [[0, 'B', 0.6, 6], [4, 'R12', 0.36, 3]] },
+      { de: 0.45, m: [[0, 'B', 0.62, 4], [2, 'R12', 0.36, 2], [4, '0', 0.4, 3], [6, 'R12', 0.34, 2]] },
+    ] }],
+    nappe: { de: 0.35, gain: 0.5 },
+    salle: [0.25, 0.5], ambiance: 'feuilles',
   },
-  /* III — Van Gogh, « Nuit tourbillonnante ». Nocturne : un violoncelle chante sur les remous de la harpe. */
+  /* III — Van Gogh, « Nuit tourbillonnante ». L'air passe en mineur ; un violoncelle le double dans le grave. */
   {
-    nom: 'Van Gogh', niveau: 0.82, ton: 'E', penta: [0, 2, 3, 7, 8], bpm: 50, temps: 4, div: 3,
-    cellules: { LC: [[0, 8], [8, 4]], P: [[0, 11]], T: [[0, 4], [4, 4], [8, 4]] },
-    accords: ['Em9', 'Cmaj7', 'Em9', 'Cmaj7', 'Am7', 'Cmaj7', 'Am7', 'B7sus4', 'Em9', 'Cmaj7', 'Em9', 'Gmaj7', 'Cmaj7', 'Em/B', 'B7', 'Emadd9'],
-    fenetres: [[38, 49], [57, 71]],
-    chant: { inst: 'violoncelle', base: 52 },
-    voix: [
-      { inst: 'harpe', de: 0.08, gain: 0.7, houle: 0.35, motifs: [
-        { de: 0, m: [[0, 'B', 0.7, 12], [3, '1', 0.4, 6], [6, '3', 0.45, 6], [9, '2', 0.4, 3]] },
-        { de: 0.35, m: [[0, 'B', 0.75, 12], [1, '0', 0.38, 4], [2, '1', 0.42, 4], [3, '2', 0.46, 4], [4, '3', 0.5, 4], [5, '2', 0.44, 4],
-          [6, '1', 0.4, 4], [7, '0', 0.38, 4], [8, '1', 0.42, 4], [9, '2', 0.46, 4], [10, '3', 0.5, 2], [11, '2', 0.42, 1]] },
-      ] },
-      { inst: 'contrebasse', de: 0.45, gain: 0.7, motifs: [{ de: 0, m: [[0, 'B', 0.8, 10]] }] },
-    ],
-    nappe: { de: 0.6, gain: 0.6 },
-    salle: [0.2, 0.7], ambiance: 'nuit',
+    nom: 'Van Gogh', ton: 'E', gamme: MIN, bpm: 66, accords: mineur('E'), fenetres: [[38, 49], [50, 64]],
+    chant: { inst: 'piano', base: 64, double: { inst: 'violoncelle', de: 0.6, octave: -12, gain: 0.7 } },
+    voix: [{ inst: 'piano', de: 0.2, gain: 0.7, motifs: MAIN_GAUCHE }],
+    nappe: { de: 0.35, gain: 0.55 },
+    salle: [0.15, 0.7], ambiance: 'nuit',
   },
-  /* IV — Seurat, « Dimanche en pointillés ». Des points : le thème passe note à note du marimba aux pizzicati. */
+  /* IV — Seurat, « Dimanche en pointillés ». Des points : l'air passe note à note du marimba aux pizzicati. */
   {
-    nom: 'Seurat', niveau: 1.55, ton: 'A', penta: MAJEUR, bpm: 84, temps: 4, div: 4,
-    cellules: { LC: [[0, 3], [8, 3]], P: [[0, 3]], T: [[0, 3], [4, 3], [8, 3]] },
-    accords: ['Amaj7', 'Dmaj7', 'Amaj9', 'Dmaj7', 'F#m7', 'Dmaj9', 'Bm7', 'E7sus4', 'Amaj7', 'Dmaj7', 'Amaj9', 'C#m7', 'Dmaj9', 'F#m7', 'E7sus4', 'A6/9'],
-    fenetres: [[40, 51], [52, 66]],
-    chant: { inst: ['marimba', 'pizz'], base: 69, echo: { de: 0.5, pas: 8, octave: 12, gain: 0.5 } },
+    nom: 'Seurat', niveau: 1.4, ton: 'A', gamme: MAJ, bpm: 92, accords: majeur('A'), fenetres: [[40, 51], [52, 66]],
+    chant: { inst: ['marimba', 'pizz'], base: 69 },
     voix: [
-      { inst: 'pizz', de: 0.08, gain: 0.7, pan: 0.4, motifs: [
-        { de: 0, m: [[2, '1', 0.5, 2], [10, '2', 0.5, 2]] },
-        { de: 0.3, m: [[2, '1', 0.5, 2], [6, '3', 0.45, 2], [10, '2', 0.5, 2], [14, '3', 0.4, 2]] },
+      { inst: 'pizz', de: 0.2, gain: 0.7, pan: 0.4, motifs: [
+        { de: 0, m: [[1, '1', 0.5, 1], [5, '2', 0.5, 1]] },
+        { de: 0.45, m: [[1, '1', 0.5, 1], [3, '3', 0.45, 1], [5, '2', 0.5, 1], [7, '3', 0.4, 1]] },
       ] },
-      { inst: 'marimba', de: 0.45, gain: 0.6, pan: -0.4, motifs: [{ de: 0, m: [[4, '0', 0.42, 2], [12, '2', 0.42, 2]] }] },
-      { inst: 'contrebasse', de: 0.25, gain: 0.7, motifs: [{ de: 0, m: [[0, 'B', 0.8, 6], [8, 'Q', 0.6, 6]] }] },
+      { inst: 'contrebasse', de: 0.3, gain: 0.7, motifs: [{ de: 0, m: [[0, 'B', 0.8, 3], [4, 'Q', 0.6, 3]] }] },
     ],
-    perc: { de: 0.4, elan: 0.6, m: [[4, 'bois', 0.3], [12, 'bois', 0.36], [14, 'bois', 0.18]] },
-    nappe: { de: 0.75, gain: 0.4 },
+    perc: { de: 0.45, elan: 0.6, m: [[2, 'bois', 0.3], [6, 'bois', 0.36], [7, 'bois', 0.18]] },
+    nappe: { de: 0.7, gain: 0.4 },
     salle: [0.35, 0.3], ambiance: 'eau',
   },
-  /* V — Hokusai, « La grande vague ». Le Japon : shakuhachi et koto devant la mer. */
+  /* V — Hokusai, « La grande vague ». Le Japon : l'air au koto, sur la gamme « in », devant la mer. */
   {
-    nom: 'Hokusai', ton: 'D', penta: [0, 1, 5, 7, 8], bpm: 58, temps: 4, div: 2,
-    cellules: { LC: [[0, 5], [5, 3]], P: [[0, 7]], T: [[0, 2], [2, 2], [4, 4]] },
-    accords: ['Dsus4', 'Gm', 'Eb', 'Dsus4', 'Gm', 'Ebmaj7', 'Gm', 'Ain', 'Dsus4', 'Gm', 'Eb', 'Dsus4', 'Ebmaj7', 'Dsus4', 'Ain', 'D5'],
-    fenetres: [[38, 49], [55, 69]],
-    chant: { inst: 'shakuhachi', base: 62 },
-    voix: [
-      { inst: 'koto', de: 0.08, gain: 0.8, motifs: [
-        { de: 0, m: [[0, 'B', 0.8, 8], [4, '2', 0.5, 4]] },
-        { de: 0.35, m: [[0, 'B', 0.85, 8], [0, 'R02', 0.5, 6], [4, '3', 0.5, 4], [6, '1', 0.42, 2]] },
-      ] },
-    ],
-    cascade: { inst: 'koto', de: 0.45, tous: 4 },
-    perc: { de: 0.5, m: [[0, 'tambour', 0.5]], tous: 8 },
-    salle: [0.15, 0.75], ambiance: 'mer',
+    nom: 'Hokusai', ton: 'D', gamme: [0, 1, 5, 5, 7, 8, 12], bpm: 66, fenetres: [[38, 49], [55, 69]],
+    accords: { A: ['Gm', 'Eb', 'Eb', 'Dsus4', 'Gm', 'Eb', 'Dsus4', 'D5'], B: ['Gm', 'Dsus4', 'Gm', 'Eb', 'Gm', 'Dsus4', 'Gm', 'Ain'] },
+    chant: { inst: 'koto', base: 62, double: { inst: 'shakuhachi', de: 0.55, octave: 0, gain: 0.5 } },
+    voix: [{ inst: 'koto', de: 0.2, gain: 0.7, motifs: [{ de: 0, m: [[0, 'B', 0.75, 8]] }, { de: 0.5, m: [[0, 'B', 0.8, 8], [4, 'Q', 0.5, 4]] }] }],
+    cascade: { inst: 'koto', de: 0.5, tous: 4 },
+    perc: { de: 0.5, m: [[0, 'tambour', 0.5]], tous: 4 },
+    salle: [0.15, 0.7], ambiance: 'mer',
   },
-  /* VI — Munch, « Ciel de feu ». La même tonique s'assombrit : lamento du violoncelle, cordes qui tremblent. */
+  /* VI — Munch, « Ciel de feu ». La même tonique s'assombrit : mode phrygien, nappe qui tremble. */
   {
-    nom: 'Munch', niveau: 0.82, ton: 'D', penta: [0, 1, 3, 7, 8], bpm: 52, temps: 4, div: 2,
-    cellules: { LC: [[0, 5], [5, 3]], P: [[0, 7]], T: [[0, 2], [2, 2], [4, 4]] },
-    accords: ['Dm', 'Ebmaj7', 'Dm', 'Ebmaj7#11', 'Gm7', 'Bbmaj7', 'Gm7', 'Ebmaj7', 'Dm', 'Ebmaj7', 'Dm', 'Bbmaj7', 'Gm7', 'Dm/A', 'Ebmaj7', 'D5'],
-    fenetres: [[38, 49], [55, 69]],
-    chant: { inst: 'violoncelle', base: 50 },
+    nom: 'Munch', niveau: 0.85, ton: 'D', gamme: [0, 1, 3, 5, 7, 8, 10], bpm: 60, fenetres: [[38, 49], [50, 64]],
+    accords: { A: ['Gm7', 'Am7b5', 'F7', 'Bbmaj7', 'Gm7', 'Am7b5', 'Dm', 'D5'], B: ['Bb6/9', 'Dm', 'Gm7', 'Dm', 'Bb6/9', 'Dm7', 'Gm7', 'Eb'] },
+    chant: { inst: 'piano', base: 62, double: { inst: 'violoncelle', de: 0.45, octave: -12, gain: 0.8 } },
     voix: [
-      { inst: 'guitare', de: 0.08, gain: 0.6, motifs: [
-        { de: 0, m: [[2, '1', 0.45, 4], [5, '0', 0.4, 3]] },
-        { de: 0.4, m: [[2, '1', 0.48, 4], [3, '2', 0.4, 3], [5, '0', 0.42, 3], [6, '3', 0.36, 2]] },
-      ] },
-      { inst: 'contrebasse', de: 0.3, gain: 0.75, motifs: [{ de: 0, m: [[0, 'B', 0.8, 8]] }] },
+      { inst: 'piano', de: 0.2, gain: 0.65, motifs: [{ de: 0, m: [[0, 'B', 0.5, 8], [4, '1', 0.28, 4]] }] },
+      { inst: 'contrebasse', de: 0.4, gain: 0.7, motifs: [{ de: 0, m: [[0, 'B', 0.8, 8]] }] },
     ],
-    perc: { de: 0.35, m: [[0, 'coeur', 0.5], [0.8, 'coeur', 0.34], [4, 'coeur', 0.42], [4.8, 'coeur', 0.28]] },
-    nappe: { de: 0.3, gain: 0.6, tremolo: 0.55 },
-    cri: { de: 0.7 },
+    perc: { de: 0.4, m: [[0, 'coeur', 0.5], [0.6, 'coeur', 0.34], [4, 'coeur', 0.42], [4.6, 'coeur', 0.28]] },
+    nappe: { de: 0.3, gain: 0.55, tremolo: 0.5 },
     salle: [0.15, 0.7], ambiance: 'vent',
   },
-  /* VII — Kandinsky, « Composition sonore ». La couleur revient : vibraphone, piano électrique, syncopes. */
+  /* VII — Kandinsky, « Composition sonore ». La couleur revient : mode lydien, vibraphone, piano électrique. */
   {
-    nom: 'Kandinsky', niveau: 1.3, ton: 'Bb', penta: MAJEUR, bpm: 92, temps: 4, div: 4,
-    cellules: { LC: [[0, 10], [10, 6]], P: [[0, 12]], T: [[0, 3], [3, 3], [6, 8]] },
-    accords: ['Bbmaj9', 'C/Bb', 'Bbmaj7#11', 'Dm7', 'Gm9', 'C9sus4', 'Dm7', 'F6/9/C', 'Bbmaj9', 'C/Bb', 'Bbmaj7#11', 'Dm7', 'Gm7', 'Bb/D', 'C9sus4', 'Bb6/9'],
-    fenetres: [[38, 49], [53, 67]],
+    nom: 'Kandinsky', niveau: 1.25, ton: 'Bb', gamme: [0, 2, 4, 6, 7, 9, 11], bpm: 96, fenetres: [[38, 49], [53, 67]],
+    accords: { A: ['Gm7', 'C/Bb', 'Dm7', 'Gm7', 'Bb6/9', 'C9sus4', 'Bb6/9', 'Bb6/9'], B: ['Gm7', 'Dm7', 'C/Bb', 'Bb6/9', 'Gm7', 'Dm7', 'Gm7', 'C9sus4'] },
     chant: { inst: 'vibraphone', base: 70 },
     voix: [
-      { inst: 'rhodes', de: 0.08, gain: 0.7, motifs: [
-        { de: 0, m: [[0, 'R012', 0.55, 5]] },
-        { de: 0.3, m: [[0, 'R012', 0.58, 5], [6, 'R123', 0.48, 4]] },
-        { de: 0.6, m: [[0, 'R012', 0.58, 5], [6, 'R123', 0.48, 4], [12, 'R012', 0.4, 3]] },
+      { inst: 'rhodes', de: 0.2, gain: 0.7, motifs: [
+        { de: 0, m: [[0, 'R012', 0.55, 3]] },
+        { de: 0.45, m: [[0, 'R012', 0.58, 3], [3, 'R123', 0.48, 2]] },
+        { de: 0.7, m: [[0, 'R012', 0.58, 3], [3, 'R123', 0.48, 2], [6, 'R012', 0.4, 2]] },
       ] },
-      { inst: 'contrebasse', de: 0.25, gain: 0.75, motifs: [{ de: 0, m: [[0, 'B', 0.8, 6], [10, 'Q', 0.6, 4]] }] },
+      { inst: 'contrebasse', de: 0.3, gain: 0.75, motifs: [{ de: 0, m: [[0, 'B', 0.8, 3], [5, 'Q', 0.6, 3]] }] },
     ],
-    perc: { de: 0.35, elan: 0.5, m: [[4, 'bois', 0.3], [12, 'bois', 0.32], [2, 'tape', 0.16], [6, 'tape', 0.2], [10, 'tape', 0.16], [14, 'tape', 0.22]] },
-    formes: { inst: 'marimba', de: 0.5, chance: 0.3, gamme: [0, 2, 4, 6, 7, 9, 11] },
+    perc: { de: 0.45, elan: 0.5, m: [[2, 'bois', 0.3], [6, 'bois', 0.32], [1, 'tape', 0.16], [3, 'tape', 0.2], [5, 'tape', 0.16], [7, 'tape', 0.22]] },
+    formes: { inst: 'marimba', de: 0.5, chance: 0.3 },
     salle: [0.35, 0.25], ambiance: null,
   },
-  /* VIII — Turner, « Lumière et tempête ». D'abord l'orage en ré mineur ; quand la toile est à moitié peinte, la lumière perce en fa majeur. */
+  /* VIII — Turner, « Lumière et tempête ». L'orage en ré mineur ; à mi-toile, la lumière perce en fa majeur. */
   {
-    nom: 'Turner', niveau: 0.7, ton: 'D', penta: [0, 2, 3, 7, 8], bpm: 54, temps: 3, div: 2,
-    cellules: { LC: [[0, 4], [4, 2]], P: [[0, 6]], T: [[0, 2], [2, 2], [4, 2]] },
-    accords: ['Dmadd9', 'Bbmaj7', 'Dm', 'Bbmaj7', 'Gm7', 'Bbmaj7', 'Gm7', 'A7sus4', 'Dmadd9', 'Bbmaj7', 'Dm', 'Fmaj7', 'Bbmaj7', 'Dm/A', 'A7', 'Dm'],
-    fenetres: [[38, 49], [55, 69]],
-    chant: { inst: 'violoncelle', base: 50 },
+    nom: 'Turner', niveau: 0.85, ton: 'D', gamme: MIN, bpm: 63, accords: mineur('D'), fenetres: [[38, 49], [50, 64]],
+    chant: { inst: 'piano', base: 62, double: { inst: 'violoncelle', de: 0.3, octave: -12, gain: 0.8 } },
     voix: [
-      { inst: 'contrebasse', de: 0.15, gain: 0.8, motifs: [{ de: 0, m: [[0, 'B', 0.8, 6]] }] },
+      { inst: 'piano', de: 0.2, gain: 0.65, motifs: [{ de: 0, m: [[0, 'B', 0.55, 8], [4, 'B', 0.36, 4]] }] },
+      { inst: 'contrebasse', de: 0.2, gain: 0.8, motifs: [{ de: 0, m: [[0, 'B', 0.8, 8]] }] },
     ],
     perc: { de: 0.25, m: [[0, 'tambour', 0.42]], tous: 2 },
     nappe: { de: 0.1, gain: 0.5, tremolo: 0.45 },
-    salle: [0.1, 0.85], ambiance: 'pluie',
+    salle: [0.1, 0.8], ambiance: 'pluie',
     suite: {
-      de: 0.55, ton: 'F', penta: MAJEUR,
-      accords: ['Fmaj7', 'Bbmaj7', 'Fmaj9', 'Bbmaj7', 'Dm7', 'Bbmaj9', 'Gm7', 'C7sus4', 'Fmaj7', 'Bbmaj7', 'Fmaj9', 'Am7', 'Bbmaj9', 'Dm7', 'C7sus4', 'F6/9'],
-      fenetres: [[36, 47], [53, 67]],
-      chant: { inst: 'flute', base: 65, double: { inst: 'violoncelle', de: 0, octave: -12 } },
-      voix: [
-        { inst: 'harpe', de: 0, gain: 0.75, motifs: [{ de: 0, m: [[0, 'B', 0.8, 6], [1, '0', 0.42, 5], [2, '1', 0.46, 4], [3, '2', 0.5, 3], [4, '3', 0.46, 2], [5, '2', 0.4, 1]] }] },
-        { inst: 'contrebasse', de: 0, gain: 0.7, motifs: [{ de: 0, m: [[0, 'B', 0.75, 6]] }] },
-      ],
+      de: 0.55, ton: 'F', gamme: MAJ, accords: majeur('F'), fenetres: [[36, 47], [53, 67]],
+      chant: { inst: 'piano', base: 65, double: { inst: 'flute', de: 0, octave: 0, gain: 0.5 } },
+      voix: [{ inst: 'piano', de: 0, gain: 0.7, motifs: [MAIN_GAUCHE[2]] }],
       perc: null,
-      nappe: { de: 0, gain: 0.55 },
+      nappe: { de: 0, gain: 0.6 },
       ambiance: 'eclaircie',
     },
   },
-  /* IX — Matisse, « Papiers découpés ». La danse : guitare, handpan, tambours. */
+  /* IX — Matisse, « Papiers découpés ». La danse : l'air balancé, au handpan, avec guitare et tambours. */
   {
-    nom: 'Matisse', niveau: 1.1, ton: 'C', penta: MAJEUR, bpm: 92, temps: 4, div: 3,
-    cellules: { LC: [[0, 6], [6, 5]], P: [[0, 9]], T: [[0, 3], [3, 3], [6, 5]] },
-    accords: ['Cmaj7', 'Fmaj7', 'Cmaj9', 'Fmaj7', 'Am7', 'Fmaj9', 'Dm7', 'G7sus4', 'Cmaj7', 'Fmaj7', 'Cmaj9', 'Em7', 'Fmaj9', 'Am7', 'G7sus4', 'C6/9'],
-    fenetres: [[36, 47], [52, 66]],
-    chant: { inst: 'handpan', base: 60, double: { inst: 'kalimba', de: 0.7, octave: 12, gain: 0.5 } },
+    nom: 'Matisse', niveau: 1.1, ton: 'C', gamme: MAJ, bpm: 100, ternaire: true, accords: majeur('C'), fenetres: [[36, 47], [52, 66]],
+    chant: { inst: 'handpan', base: 60 },
     voix: [
-      { inst: 'guitare', de: 0.08, gain: 0.75, motifs: [
+      { inst: 'guitare', de: 0.2, gain: 0.75, motifs: [
         { de: 0, m: [[0, 'B', 0.8, 5], [6, 'R12', 0.45, 3]] },
-        { de: 0.3, m: [[0, 'B', 0.85, 4], [2, 'R12', 0.45, 2], [4, '3', 0.42, 2], [6, 'Q', 0.62, 4], [8, 'R12', 0.45, 2], [10, '3', 0.42, 2]] },
+        { de: 0.45, m: [[0, 'B', 0.85, 4], [2, 'R12', 0.45, 2], [4, '3', 0.42, 2], [6, 'Q', 0.62, 4], [8, 'R12', 0.45, 2], [10, '3', 0.42, 2]] },
       ] },
       { inst: 'contrebasse', de: 0.35, gain: 0.7, motifs: [{ de: 0, m: [[0, 'B', 0.8, 5], [6, 'Q', 0.6, 5]] }] },
     ],
-    perc: { de: 0.35, m: [[0, 'tambour', 0.5], [6, 'tambour', 0.36], [3, 'tambourin', 0.3], [9, 'tambourin', 0.36], [10, 'tambourin', 0.2],
+    perc: { de: 0.4, m: [[0, 'tambour', 0.5], [6, 'tambour', 0.36], [3, 'tambourin', 0.3], [9, 'tambourin', 0.36], [10, 'tambourin', 0.2],
       [2, 'graines', 0.16], [5, 'graines', 0.2], [8, 'graines', 0.16], [11, 'graines', 0.2]] },
     nappe: { de: 0.7, gain: 0.45 },
     salle: [0.35, 0.3], ambiance: null,
   },
-  /* X — Klee, « Cité de carreaux ». Une boîte à musique : kalimba, mécanique régulière du célesta. */
+  /* X — Klee, « Cité de carreaux ». Une boîte à musique : l'air à la kalimba, en mode dorien. */
   {
-    nom: 'Klee', niveau: 1.45, ton: 'A', penta: [0, 2, 3, 7, 9], bpm: 84, temps: 3, div: 2,
-    cellules: { LC: [[0, 4], [4, 2]], P: [[0, 6]], T: [[0, 2], [2, 2], [4, 2]] },
-    accords: ['Am7', 'D9', 'Am7', 'D9', 'Em7', 'Cmaj7', 'D9', 'Em7', 'Am7', 'D9', 'Am7', 'Cmaj7', 'D9', 'Am7', 'Em7', 'Amadd9'],
-    fenetres: [[45, 56], [57, 71]],
+    nom: 'Klee', niveau: 1.4, ton: 'A', gamme: [0, 2, 3, 5, 7, 9, 10], bpm: 88, fenetres: [[45, 56], [57, 71]],
+    accords: { A: ['D9', 'Em7', 'C6/9', 'Fmaj7', 'D9', 'Em7', 'Am7', 'Amadd9'], B: ['Am7', 'C6/9', 'D9', 'Am7', 'Am7', 'C6/9', 'D9', 'Em7'] },
     chant: { inst: 'kalimba', base: 69 },
     voix: [
-      { inst: 'celesta', de: 0.08, gain: 0.45, motifs: [
-        { de: 0, m: [[0, '0', 0.5, 2], [2, '2', 0.42, 2], [4, '1', 0.42, 2]] },
-        { de: 0.35, m: [[0, '0', 0.5, 2], [1, '2', 0.4, 2], [2, '1', 0.45, 2], [3, '3', 0.4, 2], [4, '1', 0.42, 2], [5, '2', 0.4, 2]] },
+      { inst: 'celesta', de: 0.2, gain: 0.45, motifs: [
+        { de: 0, m: [[0, '0', 0.5, 2], [2, '2', 0.42, 2], [4, '1', 0.42, 2], [6, '2', 0.4, 2]] },
+        { de: 0.5, m: [[0, '0', 0.5, 2], [1, '2', 0.38, 2], [2, '1', 0.44, 2], [3, '3', 0.38, 2], [4, '0', 0.46, 2], [5, '2', 0.38, 2], [6, '1', 0.42, 2], [7, '3', 0.38, 2]] },
       ] },
       { inst: 'pizz', de: 0.3, gain: 0.65, motifs: [{ de: 0, m: [[0, 'B', 0.7, 4]] }] },
     ],
-    perc: { de: 0.3, m: [[0, 'bois', 0.14], [2, 'bois', 0.1], [4, 'bois', 0.1]] },
+    perc: { de: 0.35, m: [[0, 'bois', 0.14], [2, 'bois', 0.1], [4, 'bois', 0.1], [6, 'bois', 0.1]] },
     nappe: { de: 0.7, gain: 0.4 },
-    ralenti: 0.1,
     salle: [0.4, 0.3], ambiance: null,
   },
-  /* XI — Kōrin, « Paravent d'or ». Le calme avant la fin : un koto, un ruisseau, beaucoup de silence. */
+  /* XI — Kōrin, « Paravent d'or ». Le calme avant la fin : l'air au koto seul, sur la gamme hirajoshi. */
   {
-    nom: 'Kōrin', niveau: 1.75, ton: 'A', penta: [0, 2, 3, 7, 8], bpm: 50, temps: 4, div: 2,
-    cellules: { LC: [[0, 5], [5, 3]], P: [[0, 7]], T: [[0, 2], [2, 2], [4, 4]] },
-    accords: ['Amadd9', 'Fmaj7', 'Amadd9', 'Fmaj7', 'Am', 'Fmaj7', 'Am', 'Ehira', 'Amadd9', 'Fmaj7', 'Amadd9', 'Fmaj7', 'Fmaj7', 'Am', 'Ehira', 'A5'],
-    fenetres: [[40, 51], [52, 66]],
-    chant: { inst: 'koto', base: 57, echo: { de: 0.5, pas: 8, octave: 12, gain: 0.55, inst: 'shakuhachi', cellule: 'P' } },
-    voix: [
-      { inst: 'koto', de: 0.08, gain: 0.7, motifs: [
-        { de: 0, m: [[0, 'B', 0.75, 8]] },
-        { de: 0.35, m: [[0, 'B', 0.78, 8], [4, '2', 0.45, 4], [6, '3', 0.4, 2]] },
-      ] },
-    ],
+    nom: 'Kōrin', niveau: 1.6, ton: 'A', gamme: [0, 2, 3, 7, 7, 8, 12], bpm: 58, fenetres: [[40, 51], [52, 66]],
+    accords: { A: ['F', 'Ehira', 'Am', 'Am', 'F', 'F', 'Am', 'A5'], B: ['F', 'Am', 'F', 'Am', 'F', 'Am', 'F', 'Ehira'] },
+    chant: { inst: 'koto', base: 57 },
+    voix: [{ inst: 'koto', de: 0.2, gain: 0.7, motifs: [{ de: 0, m: [[0, 'B', 0.75, 8]] }, { de: 0.5, m: [[0, 'B', 0.78, 8], [4, 'Q', 0.42, 4]] }] }],
     cascade: { inst: 'koto', de: 0.6, tous: 8 },
     salle: [0.15, 0.7], ambiance: 'ruisseau',
   },
-  /* XII — Pollock, « Dripping ». Le retour en ré majeur : du jazz, et tous les instruments du voyage jetés sur la toile. */
+  /* XII — Pollock, « Dripping ». Le retour en ré majeur : l'air balancé comme un jazz, et tous les instruments du voyage. */
   {
-    nom: 'Pollock', ton: 'D', penta: MAJEUR, bpm: 96, temps: 4, div: 3,
-    cellules: { LC: [[0, 8], [8, 4]], P: [[0, 9]], T: [[0, 3], [3, 3], [6, 5]] },
-    accords: ['Dmaj9', 'Gmaj7', 'Dmaj9', 'Gmaj7', 'Bm9', 'E9', 'Em9', 'A13sus', 'Dmaj9', 'Gmaj7', 'F#m7', 'B7', 'Gmaj7', 'Bm7', 'Gm6', 'D6/9'],
-    fenetres: [[36, 47], [52, 66]],
-    chant: { inst: 'vibraphone', base: 62, double: { inst: 'harpe', de: 0.75, octave: 12, gain: 0.7 } },
+    nom: 'Pollock', ton: 'D', gamme: MAJ, bpm: 104, ternaire: true, accords: majeur('D'), fenetres: [[38, 49], [52, 66]],
+    chant: { inst: 'piano', base: 62, double: { inst: 'vibraphone', de: 0.5, octave: 0, gain: 0.6 } },
     voix: [
-      { inst: 'contrebasse', de: 0.08, gain: 0.8, motifs: [
+      { inst: 'contrebasse', de: 0.2, gain: 0.8, motifs: [
         { de: 0, m: [[0, 'B', 0.8, 5], [6, 'Q', 0.6, 5]] },
-        { de: 0.3, m: [[0, 'B', 0.8, 3], [3, 'T', 0.6, 3], [6, 'Q', 0.66, 3], [9, 'P', 0.6, 3]] },
+        { de: 0.45, m: [[0, 'B', 0.8, 3], [3, 'T', 0.6, 3], [6, 'Q', 0.66, 3], [9, 'P', 0.6, 3]] },
       ] },
-      { inst: 'rhodes', de: 0.2, gain: 0.6, motifs: [
+      { inst: 'rhodes', de: 0.3, gain: 0.6, motifs: [
         { de: 0, m: [[0, 'R012', 0.5, 4]] },
-        { de: 0.45, m: [[0, 'R012', 0.5, 4], [5, 'R123', 0.44, 3], [9, 'R012', 0.36, 2]] },
+        { de: 0.55, m: [[0, 'R012', 0.5, 4], [5, 'R123', 0.44, 3], [9, 'R012', 0.36, 2]] },
       ] },
     ],
-    perc: { de: 0.25, m: [[3, 'balai', 0.24], [9, 'balai', 0.27], [0, 'tape', 0.2], [3, 'tape', 0.16], [5, 'tape', 0.12], [6, 'tape', 0.2], [9, 'tape', 0.16], [11, 'tape', 0.12]] },
-    nappe: { de: 0.7, gain: 0.5 },
-    drips: { de: 0.2, insts: ['harpe', 'koto', 'kalimba', 'marimba', 'pizz', 'handpan', 'celesta'] },
+    perc: { de: 0.3, m: [[3, 'balai', 0.24], [9, 'balai', 0.27], [0, 'tape', 0.2], [3, 'tape', 0.16], [5, 'tape', 0.12], [6, 'tape', 0.2], [9, 'tape', 0.16], [11, 'tape', 0.12]] },
+    nappe: { de: 0.7, gain: 0.45 },
+    drips: { de: 0.3, insts: ['koto', 'kalimba', 'marimba', 'pizz', 'handpan', 'guitare'] },
     salle: [0.35, 0.35], ambiance: null,
   },
 ];
 
-// Épilogue : le thème une dernière fois, à la harpe seule. En majeur devant l'exposition complète,
-// en mineur et inachevé quand la toile s'est effacée.
-export const EPILOGUE = {
-  nom: 'Épilogue', ton: 'D', penta: MAJEUR, bpm: 56, temps: 3, div: 2,
-  cellules: { LC: [[0, 4], [4, 2]], P: [[0, 6]], T: [[0, 2], [2, 2], [4, 2]] },
-  accords: ['Dmaj7', 'Gmaj7', 'Dmaj9', 'Gmaj7', 'Bm7', 'Gmaj9', 'Em7', 'A7sus4', 'Dmaj7', 'Gmaj7', 'Dmaj9', 'F#m7', 'Gmaj9', 'Bm7', 'A7sus4', 'D6/9'],
-  fenetres: [[36, 47], [50, 64]],
-  chant: { inst: 'harpe', base: 62 },
-  voix: [{ inst: 'harpe', de: 0, gain: 0.7, motifs: [{ de: 0, m: [[0, 'B', 0.7, 6], [2, 'R12', 0.42, 4]] }] }],
+// Épilogue : l'air une dernière fois, au piano seul. En majeur devant l'exposition complète, en
+// mineur et laissé en suspens quand la toile s'est effacée.
+const EPILOGUE = {
+  nom: 'Épilogue', ton: 'D', gamme: MAJ, bpm: 66, accords: majeur('D'), fenetres: [[38, 49], [50, 64]],
+  chant: { inst: 'piano', base: 62 },
+  voix: [{ inst: 'piano', de: 0, gain: 0.7, motifs: [MAIN_GAUCHE[0]] }],
   salle: [0.2, 0.7], ambiance: null,
 };
-export const EPILOGUE_MINEUR = {
-  ...EPILOGUE, nom: 'Épilogue mineur', penta: [0, 2, 3, 7, 8], bpm: 50,
-  accords: ['Dmadd9', 'Bbmaj7', 'Dm', 'Bbmaj7', 'Gm7', 'Bbmaj7', 'Gm7', 'A7sus4', 'Dmadd9', 'Bbmaj7', 'Dm', 'Fmaj7', 'Bbmaj7', 'Dm/A', 'A7sus4', 'Dm'],
-};
+const EPILOGUE_MINEUR = { ...EPILOGUE, nom: 'Épilogue mineur', gamme: MIN, bpm: 60, accords: mineur('D') };
 
 /* -------------------------------------------------------------------------- */
 /*  Mise en forme pour le moteur                                               */
 /* -------------------------------------------------------------------------- */
 
-// Le thème dans un tableau : par mesure, la liste des notes { pas, duree, midi, rang, lie }.
-// rang 0 : les piliers (une note toutes les quatre mesures, et la dernière) ; rang 1 : le premier
-// temps de chaque mesure ; rang 2 : tout le reste. La toile vierge n'en fait entendre que les
-// piliers ; la mélodie se remplit à mesure qu'on la peint.
+// Croches balancées : sur une grille de trois pas par temps, la seconde croche tombe au troisième pas
+const balance = (pas) => Math.floor(pas / 2) * 3 + (pas % 2 ? 2 : 0);
+
+// L'air dans un tableau. Chaque note : { pas, duree, midi, rang, lie }.
+// rang 0 : l'accroche (la levée, une mesure, et la note longue qui suit), telle qu'elle revient aux
+// mesures 1 et 5 : c'est tout ce qu'on entend sur une toile à peine peinte ; rang 1 : le reste.
 function chanter(t) {
-  const ton = classe(t.ton);
-  return THEME.map(([type, ...degres], mes) => degres.map((d, k) => {
-    const [rangGamme, oct] = DEGRE[d], [pas, duree] = t.cellules[type][k];
-    return {
-      pas, duree,
-      midi: t.chant.base + (t.penta[rangGamme] - t.penta[0]) + oct,
-      rang: k > 0 ? 2 : (mes % 4 === 0 || mes === 15) ? 0 : 1,
-      lie: k < degres.length - 1 && pas + duree >= t.cellules[type][k + 1][0],   // la note suivante s'enchaîne sans reprise d'archet ni de souffle
-      cellule: type,
-      ton,
-    };
-  }));
+  const note = ([pas, duree, degre], rang) => {
+    const d = degre - 1;
+    const p0 = t.ternaire ? balance(pas) : pas, p1 = t.ternaire ? balance(pas + duree) : pas + duree;
+    return { pas: p0, duree: p1 - p0, midi: t.chant.base + t.gamme[d % 7] + 12 * Math.floor(d / 7), rang };
+  };
+  const lier = (notes) => notes.forEach((n, k) => { n.lie = k < notes.length - 1 && n.pas + n.duree >= notes[k + 1].pas; });
+  const partie = (nom) => AIR[nom].map((mes, m) => {
+    const accroche = (k, pas) => nom === 'A' && (m === 0 || m === 4 || ((m === 1 || m === 5) && k === 0) || (m === 3 && pas >= 5));
+    const notes = mes.map((n, k) => note(n, accroche(k, n[0]) ? 0 : 1));
+    lier(notes);
+    return notes;
+  });
+  const levee = (nom) => { const notes = AIR.levee[nom].map((n) => note(n, nom === 'A' ? 0 : 1)); lier(notes); return notes; };
+  return { A: partie('A'), B: partie('B'), levee: { A: levee('A'), B: levee('B') } };
 }
 
 function preparer(t) {
   const [fb, fv] = t.fenetres;
+  const h = disposer([...t.accords.A, ...t.accords.B], fb, fv);
   return {
     ...t,
-    pasParMesure: t.temps * t.div,
-    dureePas: 60 / t.bpm / t.div,
-    harmonie: disposer(t.accords, fb, fv),
-    melodie: chanter(t),
+    pasParMesure: t.ternaire ? 12 : 8,
+    dureePas: 60 / t.bpm / (t.ternaire ? 3 : 2),
+    harmonie: { A: h.slice(0, 8), B: h.slice(8) },
+    air: chanter(t),
     tonique: classe(t.ton),
   };
 }

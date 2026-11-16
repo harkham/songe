@@ -458,7 +458,7 @@ function handleEvents(events) {
           addShock(e.x, e.y, tableau(world.tabIndex).shock, 1);
           addShock(e.x, e.y, SHOCK_GOLD, 0.7, 0.14);
           hitStop = 0.1; cam.punchV += 9; cam.shake = 0.45; aberrPulse = 1; flash = 1;
-          audio.perfect(e.chain);
+          audio.perfect();
         } else {
           cam.shake = Math.min(e.violent ? 0.7 : 0.3, e.impact * 0.014);
           audio.land(e.impact);

@@ -357,8 +357,8 @@ export const INSTRUMENTS = {
   // piano feutré : cordes frappées par un marteau doux, trois cordes par note
   piano: {
     type: 'corde', t60: 7.5, fref: 220, pente: 0.6, t60min: 2.2, t60max: 9, long: 6, aigu: 0.22,
-    pos: 0.12, marteau: 0.0011, eclat: 0.3, choeur: [[1.3, 0.8], [-1.7, 0.7]],
-    caisse: [[115, 1, 2], [250, 1, 2.5], [470, 1.2, 1.5]], coup: 0.1, coupF: 320, coupe: 5200, demi: true,
+    pos: 0.12, marteau: 0.0009, eclat: 0.5, choeur: [[1.3, 0.8], [-1.7, 0.7]],
+    caisse: [[115, 1, 2], [250, 1, 2.5], [470, 1.2, 1.5]], coup: 0.1, coupF: 320, coupe: 6500, demi: true,
   },
   // --- lames et tines
   kalimba: {
