@@ -1,18 +1,20 @@
-// audio.js — La direction sonore : des « Tableaux d'une exposition » rêvés.
+// audio.js — La direction sonore : un air, et douze façons de le rêver.
 //
-// Un seul thème traverse le voyage (partition.js). Chaque tableau en joue sa variation, avec ses
-// instruments (lutherie.js), son lieu (eau, mer, pluie, ruisseau) et sa salle. Tout est synthétisé :
-// aucun fichier son.
+// Un seul air de huit mesures traverse le voyage (partition.js), joué au premier plan par un piano
+// feutré, avec très peu de choses autour : une main gauche, une nappe douce, le lieu (eau, mer,
+// pluie, ruisseau). Chaque tableau le reprend dans sa gamme et avec sa couleur. Tout est
+// synthétisé (lutherie.js) : aucun fichier son.
 //
 // La musique raconte ce que fait le joueur :
-//   - la toile vierge est presque muette ; le thème n'y est qu'esquissé (ses notes piliers), puis
-//     il se remplit et l'accompagnement entre, couche après couche, à mesure que la toile se peint ;
-//   - une toile achevée se conclut par une cadence ; chaque cadre franchi s'ouvre sur les premières
-//     notes du thème, dans la tonalité et la voix du nouveau peintre ;
+//   - la toile vierge est presque muette ; on n'y entend que l'accroche de l'air, seule, de loin en
+//     loin ; puis l'air entier, puis la main gauche et la nappe, à mesure que la toile se peint ;
+//   - une toile achevée se conclut par la fin de l'air ; chaque cadre franchi s'ouvre sur son
+//     accroche, dans la gamme et la voix du nouveau peintre ;
 //   - le Blanc qui approche éteint la musique comme il efface la peinture.
+// Les gestes du joueur ne jouent jamais de notes par-dessus l'air : ils le brouilleraient.
 
 import { rendre, rendrePercussion, rendreGoutte, salle, bruit, alea, mtof, INSTRUMENTS } from './lutherie.js';
-import { partition, NUANCES } from './partition.js';
+import { partition, partitionEssai, NUANCES } from './partition.js';
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const hasard = (a, b) => a + Math.random() * (b - a);
@@ -20,11 +22,12 @@ const hasard = (a, b) => a + Math.random() * (b - a);
 const AVANCE = 0.15;          // secondes de partition programmées à l'avance
 // Niveau de chaque instrument dans le mélange, et part de salle qu'il reçoit
 const NIVEAU = {
-  harpe: 0.5, guitare: 0.5, koto: 0.54, pizz: 0.55, contrebasse: 0.75, kalimba: 0.46, marimba: 0.5,
-  vibraphone: 0.42, celesta: 0.3, handpan: 0.5, rhodes: 0.4, goutte: 0.22,
+  piano: 0.6, pianoA: 0.6, pianoReel: 0.6, clavier: 0.5, verre: 0.45, rhodesDoux: 0.42, harpe: 0.5, guitare: 0.5, koto: 0.54, pizz: 0.55, contrebasse: 0.75, kalimba: 0.46, marimba: 0.5,
+  vibraphone: 0.42, celesta: 0.3, handpan: 0.5, rhodes: 0.4, goutte: 0.22, basseDouce: 0.8,
 };
-const SALLE = { contrebasse: 0.25, pizz: 0.7, marimba: 0.7, rhodes: 0.7 };
+const SALLE = { contrebasse: 0.25, basseDouce: 0.1, pizz: 0.7, marimba: 0.7, rhodes: 0.7 };
 const SOLISTES = ['violoncelle', 'flute', 'shakuhachi'];
+const FORME = ['A', 'A', 'B', 'A'];        // une fois la toile assez peinte, la seconde partie vient en troisième
 
 /* -------------------------------------------------------------------------- */
 /*  Le luthier : calcule les notes et les garde                                */
@@ -179,24 +182,29 @@ export class AudioEngine {
     this.part = null;            // la variation en cours
     this.suite = false;          // sa seconde partie (la lumière de Turner)
     this.joue = false;           // le séquenceur tourne
-    this.mes = 0;                // mesure du cycle de seize
+    this.partie = 'A';           // partie de l'air en cours (A ou B), huit mesures chacune
+    this.suivante = 'A';         // celle qui suivra : sa levée se joue à la fin de la huitième mesure
+    this.forme = 0;              // où l'on en est de la forme A A B A
+    this.formeSuivante = 0;
+    this.mesEpilogue = 0;
+    this.mes = 0;                // mesure dans la partie (0 à 7)
     this.pas = 0;                // pas dans la mesure
+    this.amorce = false;         // mesure d'entrée : on n'y joue que la levée
     this.prochain = 0;           // heure du prochain pas
     this.b = 0;                  // construction de la musique (0 à 1) : suit la peinture de la toile
     this.progress = 0;
-    this.annonce = 0;            // mesures d'annonce restantes après un cadre : le thème s'y présente
+    this.annonce = 0;            // mesures d'annonce restantes après un cadre : l'accroche s'y présente
     this.coda = null;            // après l'achèvement : 'attente', 'cadence', puis 'tenue' jusqu'au cadre
-    this.epilogue = false;
+    this.epilogue = 0;           // mesures d'épilogue à jouer (0 : pas d'épilogue)
     this.danger = false;
     this.elan = 0;
     this.mort = false;
     this.choc = 0;               // voile passager après une blessure
     this.veille = false;         // à l'accueil : silence, les événements du pilote automatique sont ignorés
     this.fini = false;           // la partie est finie (mort ou fin du voyage) : plus de bruits de geste
-    this.alterne = 0;            // Seurat : le chant passe d'un instrument à l'autre, note à note
-    this.entiers = 0;            // cycles où le thème a été chanté en entier, dans ce tableau
-    this.repos = false;
+    this.alterne = 0;            // Seurat : l'air passe d'un instrument à l'autre, note à note
     this.horsLigne = false;
+    this.essai = null;           // page d'écoute (essai.html) : { air, chant, main, octave, sansNappe, sansMain } remplace l'air et ses instruments
   }
 
   /* ------------------------------ démarrage ------------------------------ */
@@ -213,7 +221,7 @@ export class AudioEngine {
     this.mort = false;
     this.veille = false;
     this.fini = false;
-    this.epilogue = false;
+    this.epilogue = 0;
     this.coda = null;
     this.b = 0;
     this.sortie.gain.cancelScheduledValues(t);
@@ -261,9 +269,11 @@ export class AudioEngine {
     this.voile = ctx.createBiquadFilter();
     this.voile.type = 'lowpass'; this.voile.frequency.value = 18000; this.voile.Q.value = 0.5;
     this.musiqueGain = ctx.createGain();
-    this.musique.connect(grave).connect(this.voile).connect(this.musiqueGain).connect(this.somme);
+    this.pompe = ctx.createGain();                 // lo-fi : la musique s'efface un instant sous chaque coup de grosse caisse
+    this.musique.connect(grave).connect(this.voile).connect(this.pompe).connect(this.musiqueGain).connect(this.somme);
 
     // deux salles : l'atelier (courte, proche) et la grande salle (longue, sombre)
+    this.retours = [];
     const convolver = ([g, d], gain) => {
       const entree = ctx.createBiquadFilter();     // le grave n'entre pas dans la salle : il y ferait de la boue
       entree.type = 'highpass'; entree.frequency.value = 170; entree.Q.value = 0.6;
@@ -274,6 +284,7 @@ export class AudioEngine {
       const out = ctx.createGain();
       out.gain.value = gain;
       entree.connect(c).connect(out).connect(this.musique);
+      this.retours.push(out);
       return entree;
     };
     this.revCourt = convolver(salle(sr, { long: 1.3, t60: [0.7, 0.9, 0.45], pre: 0.006, montee: 0.012, brillance: 0.6 }, 3), 0.9);
@@ -287,6 +298,10 @@ export class AudioEngine {
     const tampon = (data) => { const b = ctx.createBuffer(1, data.length, sr); b.copyToChannel(data, 0); return b; };
     this.blancBuf = tampon(bruit(sr * 3, 'blanc', alea(11)));
     this.brunBuf = tampon(bruit(sr * 5, 'brun', alea(23)));
+    // craquements d'un vinyle : du silence, et de loin en loin une poussière sous le diamant
+    const craque = new Float32Array(sr * 4), hasardC = alea(37);
+    for (let i = 0; i < craque.length; i++) if (hasardC() < 0.0006) craque[i] = (hasardC() * 2 - 1) * Math.pow(hasardC(), 2);
+    this.craqueBuf = tampon(craque);
 
     this._construireCordes();
     this._construireSolistes();
@@ -318,12 +333,12 @@ export class AudioEngine {
     for (const nom of SOLISTES) fixe(nom, this.solisteOut[nom]);
   }
 
-  // Cordes d'ensemble : chaque note est deux oscillateurs au timbre d'archet, à peine désaccordés ;
-  // un chœur de trois retards modulés donne l'épaisseur d'un pupitre
+  // La nappe : chaque note est deux oscillateurs au timbre très doux (presque pas d'harmoniques),
+  // à peine désaccordés ; un chœur de trois retards modulés lui donne de l'épaisseur
   _construireCordes() {
     const ctx = this.ctx;
-    const n = 28, re = new Float32Array(n + 1), im = new Float32Array(n + 1);
-    for (let k = 1; k <= n; k++) im[k] = (k % 2 ? 1 : 0.8) / Math.pow(k, 1.25);
+    const n = 10, re = new Float32Array(n + 1), im = new Float32Array(n + 1);
+    for (let k = 1; k <= n; k++) im[k] = 1 / Math.pow(k, 2.2);
     this.archet = ctx.createPeriodicWave(re, im);
     this.cordesIn = ctx.createGain();
     this.cordesTrem = ctx.createGain();
@@ -342,16 +357,17 @@ export class AudioEngine {
       p.pan.value = pan; g.gain.value = 0.36;
       this.cordesIn.connect(dl).connect(g).connect(p).connect(this.cordesTrem);
     });
-    // trémolo d'archet (Munch, l'orage de Turner) : profondeur réglée par tableau
+    // tremblement de la nappe (Munch, l'orage de Turner) : profondeur réglée par tableau
     this.tremLfo = ctx.createOscillator();
     this.tremLfo.frequency.value = 10.5;
     this.tremProf = ctx.createGain();
     this.tremProf.gain.value = 0;
     this.tremLfo.connect(this.tremProf).connect(this.cordesTrem.gain);
     this.tremLfo.start();
-    const cph = ctx.createBiquadFilter();          // les cordes sont un halo au-dessus, pas un tapis en dessous
+    const cph = ctx.createBiquadFilter();          // la nappe est un halo au-dessus, pas un tapis en dessous
     cph.type = 'highpass'; cph.frequency.value = 200; cph.Q.value = 0.6;
     this.cordesTrem.connect(cph).connect(out);
+    this.nappeHaut = cph;
     this.cordesOut = out;
     // vibrato commun, léger
     this.vibrato = ctx.createOscillator();
@@ -360,6 +376,14 @@ export class AudioEngine {
     this.vibratoProf.gain.value = 5;
     this.vibrato.connect(this.vibratoProf);
     this.vibrato.start();
+    // pleurage : la hauteur de toutes les notes flotte d'un rien, comme une bande qui tourne mal ;
+    // c'est ce flottement qui donne au piano sa couleur de souvenir
+    this.pleurage = ctx.createGain();
+    for (const [hz, cents] of [[0.27, 4], [0.071, 3], [5.3, 0.6]]) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = hz; g.gain.value = cents;
+      o.connect(g).connect(this.pleurage); o.start();
+    }
   }
 
   _construireSolistes() {
@@ -437,7 +461,7 @@ export class AudioEngine {
   _lieu(nom) {
     const ctx = this.ctx, out = ctx.createGain();
     out.gain.value = 0;
-    out.connect(this.lieux);
+    out.connect(nom === 'vinyle' ? this.musique : this.lieux);      // le vinyle fait partie de la musique, pas du décor
     const source = (buf) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(0, Math.random() * 2); return s; };
     const filtre = (type, f, q = 0.7) => { const b = ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; return b; };
     const lfo = (hz, prof, param, retard = 0) => {
@@ -478,6 +502,9 @@ export class AudioEngine {
       lfo(0.083, 150, bp.frequency); lfo(0.19, 55, bp.frequency);
       couche(blanc, [bp], 0.4, [[0.11, 0.2]]);
       couche(brun, [filtre('bandpass', 300, 1)], 0.2, [[0.05, 0.08]]);
+    } else if (nom === 'vinyle') {     // un disque qui tourne : le souffle de la bande, les craquements
+      couche(blanc, [filtre('bandpass', 4200, 0.5)], 0.004);
+      couche(this.craqueBuf, [filtre('bandpass', 2600, 0.7)], 0.3);
     } else if (nom === 'ruisseau') {   // un ruisseau : trois filets d'eau qui babillent
       [[900, 5.3], [1700, 7.1], [2900, 9.7]].forEach(([f, hz], i) => {
         couche(blanc, [filtre('bandpass', f, 4)], 0.16, [[hz, 0.11], [0.13 + 0.07 * i, 0.04]]);
@@ -520,7 +547,7 @@ export class AudioEngine {
   /* ------------------------- entrée dans un tableau ----------------------- */
 
   _installer(tab, suite, t, annonce) {
-    const p = partition(tab, suite);
+    const p = this.essai && this.essai.air ? partitionEssai(this.essai.air) : partition(tab, suite);
     this.tab = tab;
     this.suite = suite;
     this.part = p;
@@ -530,10 +557,14 @@ export class AudioEngine {
       f.ec.gain.setTargetAtTime(p.salle[0], t, 0.6);
       f.el.gain.setTargetAtTime(p.salle[1] * 0.75, t, 0.6);
     }
-    this.mes = 0;
+    // un air en boucle entre par une mesure d'amorce, qui n'en joue que la levée ; un morceau long
+    // (il a sa propre forme) commence à sa première mesure
+    this.forme = 0;
+    this.partie = p.forme ? p.forme[0] : 'A';
+    this.suivante = this.partie;
+    this.mes = p.forme ? 0 : 7;
     this.pas = 0;
-    this.entiers = 0;
-    this.repos = false;
+    this.amorce = !p.forme;
     this.alterne = 0;
     this.annonce = annonce;
     this.coda = null;
@@ -541,10 +572,12 @@ export class AudioEngine {
     this.prochain = t;
     this.plan = null;
     this._changerLieu(p.ambiance, t);
+    this.pleurage.gain.setTargetAtTime(this.essai && this.essai.sansPleurage ? 0 : (p.pleurage ?? 1), t, 0.3);
+    this.nappeHaut.frequency.setTargetAtTime(p.nappeGrave ? 95 : 200, t, 0.3);      // certains morceaux reposent sur un lit grave
     this.tremProf.gain.setTargetAtTime(p.nappe && p.nappe.tremolo ? p.nappe.tremolo * 0.5 : 0, t, 0.8);
     this.cordesTrem.gain.setTargetAtTime(p.nappe && p.nappe.tremolo ? 1 - p.nappe.tremolo * 0.5 : 1, t, 0.8);
     const utiles = this._utiles(p);
-    this.luthier.oublier(new Set(['harpe', ...utiles.map(([inst]) => inst)]));
+    this.luthier.oublier(new Set(['piano', ...utiles.map(([inst]) => inst)]));
     this.luthier.chauffer(utiles);
   }
 
@@ -552,11 +585,15 @@ export class AudioEngine {
   _utiles(p) {
     const utiles = [];
     const ajoute = (inst, midi) => { if (INSTRUMENTS[inst]) utiles.push([inst, midi]); };
-    for (const v of p.voix) for (const h of p.harmonie) {
+    const parties = Object.keys(p.harmonie);
+    for (const v of p.voix) for (const k of parties) for (const h of p.harmonie[k]) {
       for (const m of [h.b, h.b + 7, h.b + h.tierce, ...h.v]) ajoute(v.inst, m);
     }
-    for (const inst of [].concat(p.chant.inst)) for (const mes of p.melodie) for (const n of mes) ajoute(inst, n.midi);
-    if (p.chant.double) for (const mes of p.melodie) for (const n of mes) ajoute(p.chant.double.inst, n.midi + p.chant.double.octave);
+    const air = parties.flatMap((k) => p.air[k].flat());
+    if (p.air.levee) air.push(...p.air.levee.A, ...p.air.levee.B);
+    for (const inst of [].concat(p.chant.inst)) for (const n of air) ajoute(inst, n.midi);
+    if (p.chant.double) for (const n of air) ajoute(p.chant.double.inst, n.midi + p.chant.double.octave);
+    if (p.accomp) for (const k of parties) for (const n of p.accomp[k].flat()) ajoute('piano', n.midi);
     return utiles;
   }
 
@@ -564,7 +601,7 @@ export class AudioEngine {
   _bus(inst) {
     let b = this.fixes.get(inst) || this.bus.get(inst);
     if (!b) {
-      const ctx = this.ctx, [court, long] = this.part.salle, k = SALLE[inst] ?? 1;
+      const ctx = this.ctx, [court, long] = this.part.salle, k = SALLE[inst] ?? (inst === 'perc' && this.part.batterie ? 0.35 : 1);
       const entree = ctx.createGain();
       entree.gain.value = this.part.niveau ?? 1;
       entree.connect(this.musique);
@@ -585,13 +622,14 @@ export class AudioEngine {
   _note(inst, midi, t, vel, o = {}) {
     const ctx = this.ctx, src = ctx.createBufferSource();
     src.buffer = this.luthier.note(inst, midi);
-    src.detune.value = (Math.random() - 0.5) * 7;
+    src.detune.value = (Math.random() - 0.5) * 5;
+    this.pleurage.connect(src.detune);
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass'; lp.Q.value = 0.5;
     lp.frequency.value = Math.min(10000, 3 * mtof(midi) + 1200 + 9000 * Math.pow(vel, 1.5));
     const g = ctx.createGain();
     g.gain.value = vel * (NIVEAU[inst] ?? 0.5) * (o.gain ?? 1);
-    if (o.duree) g.gain.setTargetAtTime(0, t + o.duree, 0.09);
+    if (o.duree) g.gain.setTargetAtTime(0, t + o.duree, o.etouffe ?? 0.09);
     const pan = ctx.createStereoPanner();
     pan.pan.value = clamp((o.pan ?? 0) + (Math.random() - 0.5) * 0.2, -1, 1);
     src.connect(lp).connect(g).connect(pan).connect(o.vers || this._bus(inst).entree);
@@ -608,6 +646,11 @@ export class AudioEngine {
     pan.pan.value = (Math.random() - 0.5) * 0.3;
     src.connect(g).connect(pan).connect(vers || this.touche);
     src.start(t);
+    if (nom === 'kick') {
+      this.pompe.gain.setValueAtTime(1, t + 0.02);
+      this.pompe.gain.linearRampToValueAtTime(0.74, t + 0.06);
+      this.pompe.gain.setTargetAtTime(1, t + 0.08, 0.11);
+    }
   }
 
   // Une note de cordes tenue
@@ -615,7 +658,7 @@ export class AudioEngine {
     const ctx = this.ctx, f = mtof(midi);
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass'; lp.Q.value = 0.5;
-    lp.frequency.value = 500 + 1.4 * f + 2400 * vel;
+    lp.frequency.value = 400 + 1.2 * f + 1500 * vel;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(vel * 0.11, t + attaque);
@@ -658,27 +701,13 @@ export class AudioEngine {
   _pas(t) {
     const p = this.part;
     if (this.pas === 0) this._debutMesure(t);
-    const pl = this.plan, h = pl.h, s = this.pas, b = pl.b;
-    const force = pl.force;
+    const pl = this.plan, h = pl.h, s = this.pas;
 
-    // --- le chant
+    // --- l'air : les notes de la mesure, et à la fin de la huitième la levée de la partie suivante
     if (pl.rang >= 0) {
-      const c = p.chant;
-      for (const n of p.melodie[this.mes]) {
-        if (n.pas !== s || n.rang > pl.rang) continue;
-        const vel = 0.62 * force * NUANCES[this.mes] * (n.rang === 0 ? 1 : 0.92);
-        const duree = n.duree * pl.dureePas;
-        const inst = Array.isArray(c.inst) ? c.inst[this.alterne++ % c.inst.length] : c.inst;
-        const pan = Array.isArray(c.inst) ? (this.alterne % 2 ? -0.45 : 0.45) : 0;
-        this._chanter(inst, n.midi, t, duree, vel, n.lie && pl.rang === 2, pan);
-        if (c.double && b >= c.double.de) {
-          this._chanter(c.double.inst, n.midi + c.double.octave, t, duree, vel * (c.double.gain ?? 0.6), n.lie && pl.rang === 2, 0);
-        }
-        if (c.echo && b >= c.echo.de && (!c.echo.cellule || n.cellule === c.echo.cellule)) {
-          this._chanter(c.echo.inst || inst, n.midi + c.echo.octave, t + c.echo.pas * pl.dureePas, duree, vel * c.echo.gain, false, -pan);
-        }
-        this.pulseQueue.push(t);
-      }
+      // (la dernière mesure d'un épilogue ne garde que sa note longue : l'air reste en suspens)
+      if (!this.amorce) for (const n of p.air[this.partie][this.mes]) if (n.pas === s && n.rang <= pl.rang && !(pl.derniere && n.pas > 0)) this._airNote(n, t, pl);
+      if (pl.levee) for (const n of pl.levee) if (n.pas === s && n.rang <= pl.rang) this._airNote(n, t, pl);
     }
 
     // --- l'accompagnement
@@ -686,17 +715,24 @@ export class AudioEngine {
       for (const [pas, src, vel, duree] of v.motif) {
         if (pas < s || pas >= s + 1) continue;
         const quand = t + (pas - s) * pl.dureePas + hasard(0, 0.012);
-        const houle = v.houle ? 1 + v.houle * Math.sin(Math.PI * 2 * pas / p.pasParMesure - Math.PI / 2) : 1;
-        const f = vel * v.force * houle * NUANCES[this.mes];
-        const o = { gain: v.gain, pan: v.pan, duree: duree ? duree * pl.dureePas + 0.25 : 0 };
+        const f = vel * v.force * NUANCES[this.mes % NUANCES.length];
+        const o = { gain: v.gain, pan: v.pan, duree: duree * pl.dureePas + 0.3, etouffe: 0.22 };
         if (src[0] === 'R') {
           // accord égrené, du grave vers l'aigu
           for (let k = 1; k < src.length; k++) this._note(v.inst, h.v[+src[k]], quand + (k - 1) * 0.03, f * (0.9 + 0.06 * k), o);
         } else {
-          const haut = src.endsWith('^') ? 12 : 0, c = src[0];
-          const midi = c === 'B' ? h.b : c === 'Q' ? h.b + 7 : c === 'T' ? h.b + h.tierce : c === 'P' ? pl.approche : h.v[+c];
-          this._note(v.inst, midi + haut, quand, f, o);
+          const midi = src === 'B' ? h.b : src === 'Q' ? h.b + 7 : src === 'T' ? h.b + h.tierce : src === 'P' ? pl.approche : h.v[+src];
+          this._note(v.inst, midi, quand, f, o);
         }
+      }
+    }
+
+    // --- la main gauche d'un morceau long, écrite note à note ; tout reste sous la pédale
+    if (pl.accomp) {
+      const main = this.essai ? this.essai.main : 'piano';
+      for (const n of pl.accomp) {
+        if (n.pas < s || n.pas >= s + 1) continue;
+        this._note(n.inst || main, n.midi, t + (n.pas - s) * pl.dureePas + hasard(0, 0.016), n.force * pl.force * NUANCES[this.mes % NUANCES.length], { gain: 0.7, duree: n.duree * pl.dureePas + 0.6, etouffe: 0.4 });
       }
     }
 
@@ -707,8 +743,8 @@ export class AudioEngine {
         this._percussion(nom, t + (pas - s) * pl.dureePas, vel * pl.perc.force, this._bus('perc').entree);
       }
     }
-    // dernière vie : un cœur bat sous la musique, sur chaque temps
-    if (this.danger && s % (2 * p.div) === 0) {
+    // dernière vie : un cœur bat sous la musique, deux fois par mesure
+    if (this.danger && s % (p.pasParMesure / 2) === 0) {
       this._percussion('coeur', t, 0.36);
       this._percussion('coeur', t + 0.24, 0.22);
     }
@@ -720,60 +756,91 @@ export class AudioEngine {
     if (this.pas >= p.pasParMesure) { this.pas = 0; this._finMesure(); }
   }
 
+  // Une note de l'air, au premier plan ; sa doublure éventuelle, très en retrait
+  _airNote(n, t, pl) {
+    const c = this.part.chant;
+    const vel = 0.66 * pl.force * NUANCES[this.mes % NUANCES.length] * (this.part.forceAir ?? 1);
+    const duree = n.duree * pl.dureePas;
+    const alterne = Array.isArray(c.inst);
+    const inst = this.essai ? this.essai.chant : alterne ? c.inst[this.alterne++ % c.inst.length] : c.inst;
+    const midi = n.midi + (this.essai ? this.essai.octave : 0);
+    this._chanter(inst, midi, t, duree, vel, n.lie, alterne ? (this.alterne % 2 ? -0.45 : 0.45) : 0);
+    if (c.double && pl.b >= c.double.de && !this.essai) this._chanter(c.double.inst, n.midi + c.double.octave, t, duree, vel * (c.double.gain ?? 0.5), n.lie, 0);
+    this.pulseQueue.push(t);
+  }
+
   _chanter(inst, midi, t, duree, vel, lie, pan) {
-    if (SOLISTES.includes(inst)) {
-      this.solistes[inst].note(midi, t, duree, vel, lie);
-    } else {
-      this._note(inst, midi, t, vel, { pan, gain: 1.15 });
-    }
+    if (SOLISTES.includes(inst)) this.solistes[inst].note(midi, t, duree, vel, lie);
+    // les notes de l'air restent un peu sous la pédale, puis l'étouffoir retombe doucement
+    else this._note(inst, midi, t, vel, { pan, gain: 1.15, duree: duree + 1.1, etouffe: 0.35 });
   }
 
   // Au début de chaque mesure : où en est la toile, qui joue, quoi
   _debutMesure(t) {
     let p = this.part;
-    if (this.coda === 'attente') { this.coda = 'cadence'; this.mes = 14; this._eclore(t); }
-    // la lumière de Turner : la seconde partie commence quand la toile est assez peinte
+    if (this.coda === 'attente') {
+      // la toile vient d'être achevée : on saute à la conclusion (les deux dernières mesures de l'air,
+      // ou la fin d'un morceau long)
+      this.coda = 'cadence';
+      this.partie = p.forme ? 'coda' : 'A';
+      this.mes = p.forme ? 0 : 6;
+      this.amorce = false;
+      this._arpege(t, p.harmonie.A[6], 0.42);
+      this.pulseQueue.push(t);
+    }
+    // la lumière de Turner : la seconde partie du tableau commence quand la toile est assez peinte
     if (p.aSuite != null && !this.suite && !this.coda && !this.epilogue && this.progress >= p.aSuite) {
       this._taire(t);
-      this._installer(this.tab, true, t, 2);
+      this._installer(this.tab, true, t, 3);
       p = this.part;
-      this._glissando(t, 0.5);
+      this._arpege(t, p.harmonie.A[6], 0.4);
     }
     const cadence = this.coda === 'cadence', tenue = this.coda === 'tenue';
-    const b = cadence || this.epilogue ? 1 : tenue ? 0.5 : this.b;
-    if (this.mes === 0) {
-      // en tête de cycle : une fois le thème entendu en entier, un cycle sur deux le fait attendre huit mesures
-      this.repos = b >= 0.35 && this.entiers % 2 === 1;
-      if (b >= 0.35) this.entiers++;
+    const b = cadence || this.epilogue ? 1 : tenue ? 0.4 : this.b;
+    // la partie qui suivra, décidée à la dernière mesure pour en jouer la levée
+    const fin = p.air[this.partie].length - 1;
+    if (this.mes === fin) {
+      if (p.forme) {
+        // un morceau long suit sa forme ; arrivé au bout, il reprend là où elle le dit
+        this.formeSuivante = this.forme + 1 < p.forme.length ? this.forme + 1 : p.reprise;
+        this.suivante = p.forme[this.formeSuivante];
+      } else {
+        const forme = !this.coda && !this.epilogue && b >= 0.45 ? (this.amorce ? 0 : (this.forme + 1) % FORME.length) : 0;
+        this.formeSuivante = forme;
+        this.suivante = FORME[forme];
+      }
     }
-    const h = p.harmonie[this.mes];
-    const suivant = p.harmonie[(this.mes + 1) % 16];
-    // respiration du tempo : on retient un peu la fin des deux phrases
-    let lent = this.mes === 15 ? 1.07 : this.mes === 7 ? 1.03 : 1;
-    if (p.ralenti && this.mes === 15) lent += p.ralenti;      // la boîte à musique de Klee se détend
+    const H = p.harmonie[this.partie], h = H[this.mes];
+    const hs = this.mes === fin ? p.harmonie[this.suivante][0] : H[this.mes + 1];
+    // on retient un peu la fin des phrases ; un morceau long respire en plus d'une mesure à l'autre
+    let lent = this.mes === fin ? 1.05 : this.mes === 3 ? 1.02 : 1;
+    if (p.forme) lent *= ((p.lent && p.lent[this.partie]) || 1) * (1 + 0.02 * Math.sin((this.forme * 8 + this.mes) * 0.9));
     const pl = {
-      h, b, dureePas: p.dureePas * lent, approche: suivant.b - 1,
+      h, b, dureePas: p.dureePas * lent, approche: hs.b - 1,
       force: 0.6 + 0.4 * b,                    // tout joue plus doucement sur une toile à peine peinte
-      rang: -1, voix: [], perc: null, ornements: null,
+      rang: -1, levee: null, derniere: false, voix: [], accomp: null, attente: false, perc: null, ornements: null,
     };
 
-    // le chant : esquissé (ses piliers), puis le premier temps de chaque mesure, puis entier ;
-    // une fois entier, un cycle sur deux lui laisse huit mesures de silence
-    if (this.annonce > 0) { pl.rang = 2; pl.force = Math.max(pl.force, 0.9); this.annonce--; }
-    else if (cadence || this.epilogue) pl.rang = 2;
+    // l'air : d'abord son accroche seule, de loin en loin ; puis tout entier
+    if (this.annonce > 0) { pl.rang = Math.max(0, b >= 0.2 ? 1 : 0); pl.force = Math.max(pl.force, 0.9); this.annonce--; }
+    else if (cadence || this.epilogue) pl.rang = 1;
     else if (tenue) pl.rang = -1;
-    else if (b >= 0.35) pl.rang = this.repos && this.mes < 8 ? -1 : 2;
-    else if (b >= 0.15) pl.rang = 1;
-    else if (b >= 0.02) pl.rang = 0;
+    else if (b >= 0.2 || (p.forme && b >= 0.04)) pl.rang = 1;
+    else if (b >= 0.04) pl.rang = 0;
+    // un morceau long attend, sur sa première mesure, que la toile commence à se peindre
+    pl.attente = !!p.forme && pl.rang < 0 && !this.coda;
+    pl.derniere = !!this.epilogue && !this.amorce && this.mesEpilogue + 1 >= this.epilogue;
+    if (this.mes === fin && !this.coda && !pl.derniere && p.air.levee) pl.levee = p.air.levee[this.suivante];
+    this.plan = pl;
+    if (this.amorce || pl.attente) return;
+    if (p.accomp && !tenue && !(this.essai && this.essai.sansMain)) pl.accomp = p.accomp[this.partie][this.mes];
 
     // l'accompagnement : chaque voix entre à son heure, avec le motif qui convient à l'avancée
-    const annonce = pl.rang === 2 && b < 0.08;
     for (const v of p.voix) {
-      if (b < v.de && !(annonce && v === p.voix[0])) continue;
+      if (b < v.de || (this.essai && this.essai.sansMain)) continue;
       let motif = v.motifs[0].m;
-      for (const mo of v.motifs) if (b >= mo.de) motif = mo.m;
-      if (tenue) motif = v.motifs[0].m;
-      pl.voix.push({ inst: v.inst, gain: v.gain, pan: v.pan, houle: v.houle, motif, force: (0.55 + 0.45 * clamp((b - v.de) / 0.15, 0, 1)) * pl.force });
+      if (!tenue) for (const mo of v.motifs) if (b >= mo.de) motif = mo.m;
+      pl.voix.push({ inst: this.essai && v.inst === 'piano' ? this.essai.main : v.inst, gain: v.gain, pan: v.pan, motif, force: (0.6 + 0.4 * clamp((b - v.de) / 0.15, 0, 1)) * pl.force });
     }
 
     // les percussions : certaines n'entrent qu'avec l'élan du joueur
@@ -782,17 +849,31 @@ export class AudioEngine {
       pl.perc = { m: pc.m, force: (pc.elan ? 1 - pc.elan + pc.elan * this.elan : 1) * clamp((b - pc.de) / 0.15, 0.3, 1) };
     }
 
-    // les cordes tenues
-    const np = p.nappe;
-    if ((np && b >= np.de && !this.epilogue) || cadence || tenue) {
+    // la nappe : les trois voix du haut de l'accord, et la plus aiguë doublée à l'octave
+    // (dans un morceau long, c'est la partition qui dit quand elle entre et à quelle force)
+    const np = p.nappes ? (p.nappes[this.partie] ? { de: 0, gain: p.nappes[this.partie] * 0.7 } : null) : p.nappe;
+    if (((np && b >= np.de && !this.epilogue) || (!p.nappes && (cadence || tenue))) && !(this.essai && this.essai.sansNappe)) {
       const duree = p.pasParMesure * pl.dureePas;
-      const niveau = (np ? np.gain : 0.35) * (cadence ? 1 : tenue ? 0.7 : clamp((b - np.de) / 0.2, 0.35, 1));
-      // les trois voix du haut, et la plus aiguë doublée à l'octave : la nappe plane au-dessus du chant
-      for (const m of [h.v[1], h.v[2], h.v[3], h.v[3] + 12]) this._corde(m, t, duree + 0.25, niveau * NUANCES[this.mes] * (m > h.v[3] ? 0.55 : 0.9));
+      const niveau = (np ? np.gain : 0.35) * (p.nappes ? 1 : cadence ? 1 : tenue ? 0.7 : clamp((b - np.de) / 0.2, 0.35, 1));
+      for (const m of [h.v[1], h.v[2], h.v[3], h.v[3] + 12]) this._corde(m, t, duree + 0.4, niveau * NUANCES[this.mes % NUANCES.length] * (m > h.v[3] ? 0.5 : 0.9), 0.9, 1.5);
     }
 
-    pl.ornements = this._ornements(p, pl, t);
-    this.plan = pl;
+    // le lit d'un arrangement par paliers : des notes tenues pour toute la partie, sans reprise d'une
+    // mesure à l'autre (elles ne doivent ni enfler ni retomber) ; et, au palier de l'élan, un souffle qui monte
+    if (this.mes === 0 && p.lits && !this.coda && !(this.essai && this.essai.sansNappe)) {
+      const lit = p.lits[this.partie], duree = (fin + 1) * p.pasParMesure * p.dureePas;
+      if (lit) for (const m of lit.notes) {
+        this._corde(m, t, duree + 1.5, lit.niveau, 2.5, 4.5);
+        if (lit.haut) this._corde(m + 12, t, duree + 1.5, lit.haut, 2.5, 4.5);
+      }
+      if (p.elans && p.elans[this.partie]) this._souffle(t + 0.35 * duree, 0.65 * duree, 700, 4200, 0.6);
+    }
+
+    // la batterie d'un morceau long : un motif par partie, qui alterne d'une mesure à l'autre
+    const bat = p.batterie && p.batterie[this.partie];
+    if (bat && !tenue) pl.perc = { m: bat[this.mes % bat.length], force: 1 };
+
+    pl.ornements = this._ornements(p, pl);
 
     // le tonnerre, tant que dure l'orage
     if (p.ambiance === 'pluie' && t >= this.tonnerre) {
@@ -801,104 +882,80 @@ export class AudioEngine {
     }
   }
 
-  // Les ornements propres à chaque peintre, tirés au début de la mesure
-  _ornements(p, pl, t) {
-    const out = [], b = pl.b, n = p.pasParMesure, ton = p.tonique;
-    const gamme = (oct) => p.penta.map((d) => ton + d + oct);
-    if (p.gouttes && b >= p.gouttes.de && Math.random() < p.gouttes.chance + 0.2 * b) {
-      // Monet : une goutte tombe dans le bassin, sur une note du thème
-      const notes = gamme(60);
-      out.push({ pas: (Math.random() * n) | 0, joue: (q) => this._note('goutte', this._accorder(notes[(Math.random() * 5) | 0]) + (Math.random() < 0.3 ? 12 : 0), q + hasard(0, 0.2), hasard(0.25, 0.5), { pan: hasard(-0.7, 0.7) }) });
+  // Les ornements propres à certains peintres, tirés au début de la mesure. Tous prennent leurs
+  // notes dans l'accord en cours : ils colorent, ils ne chantent pas.
+  _ornements(p, pl) {
+    const out = [], b = pl.b, n = p.pasParMesure, h = pl.h;
+    const accord = [...h.v, h.v[1] + 12, h.v[2] + 12];
+    if (p.gouttes && b >= p.gouttes.de && Math.random() < p.gouttes.chance + 0.15 * b) {
+      // Monet : une goutte tombe dans le bassin
+      out.push({ pas: (Math.random() * n) | 0, joue: (q) => this._note('goutte', accord[(Math.random() * accord.length) | 0], q + hasard(0, 0.2), hasard(0.25, 0.45), { pan: hasard(-0.7, 0.7) }) });
     }
     if (p.cascade && b >= p.cascade.de && this.mes % p.cascade.tous === p.cascade.tous - 1) {
       // Hokusai, Kōrin : le koto dévale quelques cordes vers le premier temps suivant
-      const notes = [...gamme(48), ...gamme(60), ...gamme(72)].sort((x, y) => y - x).filter((m) => m <= p.chant.base + 19 && m >= p.chant.base - 8);
-      const d0 = (Math.random() * (notes.length - 4)) | 0;
-      out.push({ pas: n - 1, joue: (q) => { for (let k = 0; k < 5; k++) this._note(p.cascade.inst, notes[d0 + k], q + k * 0.085, 0.3 + 0.05 * k, { pan: -0.5 + 0.25 * k }); } });
+      const gamme = [...new Set(p.gamme.map((d) => d % 12))];
+      const notes = [48, 60, 72].flatMap((o) => gamme.map((d) => p.tonique + d + o)).sort((x, y) => y - x).filter((m) => m <= p.chant.base + 14 && m >= p.chant.base - 8);
+      const d0 = (Math.random() * Math.max(1, notes.length - 4)) | 0;
+      out.push({ pas: n - 1, joue: (q) => { for (let k = 0; k < 5 && notes[d0 + k]; k++) this._note(p.cascade.inst, notes[d0 + k], q + k * 0.085, 0.26 + 0.04 * k, { pan: -0.5 + 0.25 * k }); } });
     }
     if (p.formes && b >= p.formes.de && Math.random() < p.formes.chance + 0.25 * b) {
-      // Kandinsky : un point, une ligne — une note isolée, à contretemps, n'importe où dans la gamme lydienne
-      const d = p.formes.gamme[(Math.random() * p.formes.gamme.length) | 0];
-      out.push({ pas: 1 + 2 * ((Math.random() * n / 2) | 0), joue: (q) => this._note(p.formes.inst, this._accorder(ton + 48 + d + 12 * ((Math.random() * 2) | 0)), q, hasard(0.3, 0.5), { pan: hasard(-0.8, 0.8) }) });
+      // Kandinsky : un point, une ligne — une note isolée, à contretemps
+      out.push({ pas: 1 + 2 * ((Math.random() * n / 2) | 0), joue: (q) => this._note(p.formes.inst, accord[(Math.random() * accord.length) | 0], q, hasard(0.3, 0.45), { pan: hasard(-0.8, 0.8) }) });
     }
     if (p.drips && b >= p.drips.de) {
       // Pollock : des gouttes de tous les instruments du voyage, jetées sur la toile
-      const combien = Math.random() < 0.3 + 0.5 * b ? 1 + ((Math.random() * (1 + 2.5 * b)) | 0) : 0;
-      const notes = [...gamme(60), ...gamme(72)];
+      const combien = Math.random() < 0.3 + 0.5 * b ? 1 + ((Math.random() * (1 + 2 * b)) | 0) : 0;
       for (let k = 0; k < combien; k++) {
         const inst = p.drips.insts[(Math.random() * p.drips.insts.length) | 0];
-        const midi = notes[(Math.random() * notes.length) | 0];
-        out.push({ pas: (Math.random() * n) | 0, joue: (q) => this._note(inst, this._accorder(midi), q, hasard(0.28, 0.5), { pan: hasard(-0.85, 0.85), gain: 0.8 }) });
+        const midi = accord[(Math.random() * accord.length) | 0];
+        out.push({ pas: (Math.random() * n) | 0, joue: (q) => this._note(inst, midi, q, hasard(0.26, 0.45), { pan: hasard(-0.85, 0.85), gain: 0.8 }) });
       }
-    }
-    if (p.cri && b >= p.cri.de && this.mes === 11) {
-      // Munch : deux voix de cordes montent en glissant, comme un cri lointain
-      out.push({ pas: 0, joue: (q) => {
-        const d = n * pl.dureePas * 2;
-        this._corde(ton + 69, q, d, 0.5, d * 0.7, 1.2, 4);
-        this._corde(ton + 70, q, d, 0.4, d * 0.7, 1.2, 5);
-      } });
     }
     return out.length ? out : null;
   }
 
   _finMesure() {
+    const fin = this.part.air[this.partie].length - 1;
+    if (this.plan.attente) return;
     if (this.coda === 'cadence') {
-      if (this.mes >= 15) this.coda = 'tenue'; else this.mes++;
-    } else if (this.coda === 'tenue') {
-      this.mes = 15;
-    } else if (this.epilogue) {
-      this.mes++;
-      if (this.mes >= this.epilogue) {
-        // le dernier accord, égrené, et le silence
-        const h = this.part.harmonie[Math.min(15, this.mes)], t = this.prochain + this.plan.dureePas;
-        if (this.epilogue === 16) [h.b, ...h.v, h.v[3] + 5].forEach((m, k) => this._note('harpe', m, t + 0.6 + k * 0.09, 0.42));
-        this.joue = false;
-        this.epilogue = false;
-      }
-    } else {
-      this.mes = (this.mes + 1) % 16;
+      if (this.mes >= fin) this.coda = 'tenue'; else this.mes++;
+      return;
     }
+    if (this.coda === 'tenue') return;
+    if (this.epilogue && !this.amorce) {
+      this.mesEpilogue++;
+      if (this.mesEpilogue >= this.epilogue) {
+        // l'air s'arrête ; devant l'exposition complète, un dernier accord, égrené
+        if (this.epilogue === 8) this._arpege(this.prochain + this.plan.dureePas + 0.5, this.part.harmonie.A[7], 0.4);
+        this.joue = false;
+        this.epilogue = 0;
+        return;
+      }
+    }
+    if (this.mes < fin) { this.mes++; return; }
+    this.partie = this.suivante;
+    this.forme = this.formeSuivante;
+    this.mes = 0;
+    this.amorce = false;
   }
 
-  // Glissando de harpe : la gamme du tableau, du grave à l'aigu
-  _glissando(t, vel) {
-    const p = this.part, notes = [];
-    for (const oct of [48, 60, 72]) for (const d of p.penta) notes.push(p.tonique + d + oct);
-    notes.filter((m) => m >= 50 && m <= 86).forEach((m, k) => this._note('harpe', m, t + k * 0.055, vel * (0.5 + 0.035 * k), { pan: -0.6 + 0.1 * k }));
-  }
-
-  // La toile est achevée : elle s'épanouit, la musique aussi
-  _eclore(t) {
-    this._glissando(t, 0.5);
-    this.pulseQueue.push(t);
+  // Un accord égrené du grave à l'aigu, par l'instrument de l'air (ou le piano, s'il ne se pince pas)
+  _arpege(t, h, vel) {
+    const c = [].concat(this.part.chant.inst)[0], inst = INSTRUMENTS[c] ? c : 'piano';
+    [h.b + 12, ...h.v, h.v[1] + 12, h.v[2] + 12, h.v[3] + 12].forEach((m, k) => this._note(inst, m, t + k * 0.075, vel * (0.7 + 0.05 * k), { pan: -0.5 + 0.14 * k }));
   }
 
   /* ---------------------------- événements de jeu ------------------------ */
 
   get muet() { return !this.ctx || !this.part || this.veille || this.fini; }
 
-  // Une note ne doit pas frotter d'un demi-ton contre l'accord en cours : si c'est le cas, elle
-  // prend la note de l'accord la plus proche
-  _accorder(midi) {
+  // Une note du geste, pour les rares moments qui la méritent : prise dans l'accord en cours, jouée
+  // par l'instrument de l'air (ou le piano), sèche
+  _toucher(rang, t, vel) {
     const h = this.plan && this.plan.h;
-    if (!h) return midi;
-    const classes = [h.b, ...h.v].map((n) => n % 12);
-    if (!classes.some((c) => { const d = (midi - c + 120) % 12; return d === 1 || d === 11; })) return midi;
-    for (const pas of [1, -1, 2, -2, 3, -3]) if (classes.includes((midi + pas + 120) % 12)) return midi + pas;
-    return midi;
-  }
-
-  // Une note du geste : l'instrument à cordes pincées du tableau, sèche, dans un registre médium
-  _toucher(midi, t, vel) {
-    const p = this.part;
-    midi = this._accorder(midi);
-    const voix = p.voix.find((v) => ['harpe', 'koto', 'guitare', 'kalimba', 'handpan', 'vibraphone'].includes(v.inst));
-    const c = [].concat(p.chant.inst)[0];
-    const inst = voix ? voix.inst : INSTRUMENTS[c] && c !== 'marimba' ? c : 'harpe';
-    while (midi > 79) midi -= 12;
-    while (midi < 60) midi += 12;
-    this._note(inst, midi, t, vel, { vers: this.touche, gain: 1.8 });
+    if (!h) return;
+    const c = [].concat(this.part.chant.inst)[0];
+    this._note(INSTRUMENTS[c] ? c : 'piano', h.v[rang] + 12, t, vel, { vers: this.touche, gain: 1.8 });
   }
 
   // Envol : un souffle qui monte
@@ -913,7 +970,7 @@ export class AudioEngine {
     this.pulseQueue.push(this.ctx.currentTime);
   }
 
-  // Plongeon parfait : un coup sourd et un souffle, sans note (elle se superposait à la mélodie)
+  // Plongeon parfait : un coup sourd et un souffle, sans note
   perfect() {
     if (this.muet) return;
     const t = this.ctx.currentTime;
@@ -940,45 +997,44 @@ export class AudioEngine {
     this.choc = 1;
   }
 
-  // Vie regagnée : deux notes qui montent
+  // Vie regagnée : deux notes de l'accord, qui montent
   life() {
     if (this.muet) return;
-    const t = this.ctx.currentTime, p = this.part, base = p.chant.base;
-    this._toucher(base + p.penta[2] - p.penta[0], t, 0.4);
-    this._toucher(base + p.penta[3] - p.penta[0], t + 0.14, 0.46);
+    const t = this.ctx.currentTime;
+    this._toucher(1, t, 0.4);
+    this._toucher(2, t + 0.14, 0.46);
   }
 
-  // Coup d'aile : deux battements d'air et la quinte du ton
+  // Coup d'aile : deux battements d'air et une note de l'accord
   flap() {
     if (this.muet) return;
-    const t = this.ctx.currentTime, p = this.part;
+    const t = this.ctx.currentTime;
     this._souffle(t, 0.16, 500, 1500, 0.3, null, 0.7);
     this._souffle(t + 0.1, 0.2, 600, 1700, 0.22, null, 0.7);
-    this._toucher(p.chant.base + p.penta[3] - p.penta[0], t + 0.02, 0.36);
+    this._toucher(3, t + 0.02, 0.34);
     this.pulseQueue.push(t);
   }
 
-  // Un cadre franchi : le bois du cadre, un souffle, et le nouveau tableau qui présente le thème
+  // Un cadre franchi : le bois du cadre, un souffle, et le nouveau tableau qui présente l'accroche de l'air
   gate(index) {
     if (this.muet) return;
     const t = this.ctx.currentTime;
     this._percussion('cadre', t, 0.6);
     this._souffle(t, 1.1, 1500, 500, 0.1);
     this._taire(t);
-    this._installer(index, false, t + 0.45, 2);
+    this._installer(index, false, t + 0.45, 3);
     this.b = Math.min(this.b, 0.25);
   }
 
-  // Toile achevée : à la prochaine mesure, la cadence (dominante, tonique), puis l'accord tenu
-  // jusqu'au cadre suivant
+  // Toile achevée : à la prochaine mesure, la conclusion de l'air, puis l'accord tenu jusqu'au cadre
   acheve() {
     if (this.muet || !this.joue) return;
     this.coda = 'attente';
     if (typeof this.tab === 'number') this.luthier.chauffer(this._utiles(partition(this.tab + 1)));   // le tableau suivant se prépare
   }
 
-  // La toile s'efface : la musique se voile et s'éteint ; reste, plus tard, le thème en mineur,
-  // inachevé
+  // La toile s'efface : la musique se voile et s'éteint ; reste, plus tard, le début de l'air en
+  // mineur, laissé en suspens
   death() {
     if (this.muet) return;
     const t = this.ctx.currentTime;
@@ -988,28 +1044,27 @@ export class AudioEngine {
     this._taire(t);
     this._souffle(t, 2.2, 700, 2400, 0.3);          // le Blanc recouvre tout
     this.musiqueGain.gain.setTargetAtTime(0.5, t, 0.8);
-    this._epilogue('epilogue-mineur', 8, t + 3.4);
+    this._epilogue('epilogue-mineur', 4, t + 3.4);
   }
 
-  // Le voyage s'achève : un dernier accord, tous ensemble, puis le thème à la harpe seule devant
-  // l'exposition
+  // Le voyage s'achève : un dernier accord, puis l'air au piano seul devant l'exposition
   finale() {
     if (this.muet) return;
-    const t = this.ctx.currentTime, h = this.part.harmonie[15];
+    const t = this.ctx.currentTime, h = this.part.harmonie.A[7];
     this.fini = true;
     this._taire(t);
     this.joue = false;
-    this._glissando(t, 0.6);
+    this._arpege(t, h, 0.55);
     for (const m of h.v) this._corde(m, t, 3.2, 0.8, 0.3, 2.5);
-    this._corde(h.b + 12, t, 3.2, 0.7, 0.3, 2.5);
     this._note('contrebasse', h.b, t, 0.8);
     this._souffle(t + 0.3, 2.6, 600, 2600, 0.25);     // le Blanc traverse l'écran
-    this._epilogue('epilogue', 16, t + 4.6);
+    this._epilogue('epilogue', 8, t + 4.6);
   }
 
   _epilogue(nom, mesures, t) {
     this._installer(nom, false, t, 0);
     this.epilogue = mesures;
+    this.mesEpilogue = 0;
     this.b = 1;
   }
 
@@ -1019,7 +1074,7 @@ export class AudioEngine {
     const t = this.ctx.currentTime;
     this.mort = false;
     this.fini = false;
-    this.epilogue = false;
+    this.epilogue = 0;
     this._taire(t);
     this.musiqueGain.gain.setTargetAtTime(1, t, 0.5);
     this._installer(tab, false, t + 0.5, 0);
@@ -1031,7 +1086,7 @@ export class AudioEngine {
     const t = this.ctx.currentTime;
     this.veille = true;
     this.joue = false;
-    this.epilogue = false;
+    this.epilogue = 0;
     this._taire(t);
     this._changerLieu(null, t);
     this.sortie.gain.setTargetAtTime(0, t, 0.6);
@@ -1063,7 +1118,8 @@ export class AudioEngine {
     // le voile sur la musique : le Blanc l'éteint, une blessure la trouble, la mort la ferme
     this.choc *= Math.exp(-dt * 1.6);
     const blanc = s.blanc || 0;
-    const coupe = this.mort ? 1500 : 18000 * Math.pow(0.03, Math.max(blanc * blanc, this.choc * 0.75));
+    const plafond = (this.part && this.part.plafond) || 18000;      // un morceau lo-fi garde l'aigu fermé
+    const coupe = this.mort ? 1500 : plafond * Math.pow(0.03, Math.max(blanc * blanc, this.choc * 0.75));
     this.voile.frequency.setTargetAtTime(coupe, now, 0.12);
     if (!this.mort) this.musiqueGain.gain.setTargetAtTime(1 - 0.4 * blanc, now, 0.2);
     this.blancGain.gain.setTargetAtTime(0.13 * blanc * blanc, now, 0.2);

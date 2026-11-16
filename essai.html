@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Atelier Onirique — essai des timbres</title>
+  <style>
+    body { margin: 0; padding: 2rem clamp(1rem, 4vw, 3rem); background: #1b130d; color: #f6ead2; font: 400 1rem/1.5 Georgia, serif; }
+    h1 { font-weight: 300; letter-spacing: .12em; margin: 0 0 .3em; }
+    h2 { font-weight: 400; font-size: 1.05rem; letter-spacing: .2em; text-transform: uppercase; opacity: .6; margin: 1.6em 0 .6em; }
+    p { max-width: 46rem; opacity: .8; margin: .4em 0 1.2em; }
+    .grille { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .6rem; max-width: 64rem; }
+    button { font: inherit; text-align: left; padding: .8em 1em; color: inherit; background: rgba(246, 234, 210, .07); border: 1px solid rgba(246, 234, 210, .35); border-radius: .6rem; cursor: pointer; }
+    button b { color: #ffd98a; font-weight: 500; margin-right: .5em; }
+    button small { display: block; opacity: .65; font-size: .82em; }
+    button.actif { background: rgba(255, 214, 130, .22); border-color: #ffd98a; }
+    .reglages { display: flex; flex-wrap: wrap; gap: 1.4rem; align-items: center; margin: 1.4rem 0; max-width: 64rem; }
+    label { display: flex; align-items: center; gap: .5em; }
+    input[type=range] { width: 12rem; }
+    select { font: inherit; padding: .3em .5em; background: #2a1d13; color: inherit; border: 1px solid rgba(246, 234, 210, .35); border-radius: .4rem; }
+    #stop { text-align: center; }
+    #etat { opacity: .7; font-style: italic; min-height: 1.5em; }
+  </style>
+</head>
+<body>
+  <h1>Essai des mélodies et des timbres</h1>
+  <p>Sans les bruits du jeu. Choisis une mélodie (lettre), puis un instrument (numéro) : la musique repart du début, compte deux secondes avant les premières notes. Les réglages du bas s'appliquent tout de suite, sans relancer. Dis-moi la lettre et le numéro qui te plaisent, et ceux qui ne te plaisent pas.</p>
+  <h2>Mélodie</h2>
+  <div class="grille" id="airs"></div>
+  <h2>Instrument</h2>
+  <div class="grille" id="insts"></div>
+  <div class="reglages">
+    <label>Hauteur de l’air <select id="octave">
+      <option value="-24">deux octaves plus bas</option>
+      <option value="-12">une octave plus bas</option>
+      <option value="0" selected>normale</option>
+      <option value="12">une octave plus haut</option>
+    </select></label>
+    <label><input type="checkbox" id="main" checked> main gauche</label>
+    <label>Toile peinte <input type="range" id="peinte" min="0" max="100" value="60"> <span id="pct">60 %</span></label>
+    <label><input type="checkbox" id="nappe" checked> nappe</label>
+    <label><input type="checkbox" id="salle" checked> réverbération</label>
+    <label><input type="checkbox" id="pleurage" checked> flottement de hauteur</label>
+    <label>Tableau <select id="tab"></select></label>
+    <button id="stop">Silence</button>
+  </div>
+  <div id="etat"></div>
+  <script type="module">
+    import { AudioEngine } from './audio.js';
+    import { TABLEAUX, AIRS } from './partition.js';
+
+    const INSTS = [
+      ['pianoA', 'Piano', 'nouvelle synthèse : partiels d’une vraie corde de piano, marteau feutré'],
+      ['clavier', 'Clavier doux', 'presque une note pure, attaque ronde'],
+      ['rhodesDoux', 'Piano électrique doux', 'chaud, feutré'],
+      ['rhodes', 'Piano électrique', 'le même, plus mordant à l’attaque'],
+      ['vibraphone', 'Vibraphone', 'lames de métal, longue résonance qui respire'],
+      ['verre', 'Verre', 'la note naît doucement et flotte'],
+      ['kalimba', 'Kalimba', 'piano à pouces, boisé'],
+      ['handpan', 'Handpan', 'métal chantant, rond'],
+      ['celesta', 'Célesta', 'boîte à musique'],
+      ['marimba', 'Marimba', 'lames de bois, notes courtes'],
+      ['guitare', 'Guitare', 'cordes nylon'],
+      ['flute', 'Flûte', 'souffle tenu, main gauche au clavier doux'],
+      ['violoncelle', 'Violoncelle', 'archet tenu, main gauche au clavier doux'],
+      ['piano', 'Piano feutré (version actuelle)', 'celui que tu viens d’entendre dans le jeu'],
+      ['harpe', 'Harpe (première version)', 'pour comparaison'],
+      ['pianoReel', 'Piano réel (enregistrement)', 'un vrai piano à queue enregistré, chargé depuis Internet : pour comparer la qualité, hors consigne du concours'],
+    ];
+    const NOMS_PARTIES = { intro: 'introduction', A: 'l’air', A2: 'l’air, étoffé', B: 'le pont', C: 'le sommet', A3: 'le retour', coda: 'la fin', outro: 'la fin', silence: 'silence',
+      lit: 'palier 1, le lit', meca: 'palier 2, la mécanique', chant: 'palier 3, le chant', elan: 'l’élan', retombee: 'la retombée' };
+    const $ = (id) => document.getElementById(id);
+    const audio = new AudioEngine();
+    let actif = null, choisi = null, air = 'berceuse', joue = false, enEcoute = '';      // choisi : l'instrument que tu as cliqué toi-même
+
+    TABLEAUX.forEach((t, i) => { const o = document.createElement('option'); o.value = i; o.textContent = `${i + 1} · ${t.nom}`; $('tab').append(o); });
+
+    // Piano réel : des enregistrements d'un piano à queue (Salamander Grand Piano, Alexander Holm,
+    // licence CC BY 3.0), un tous les trois demi-tons ; chaque note est tirée de l'enregistrement
+    // le plus proche, relu un peu plus vite ou un peu plus lentement
+    const reel = new Map();
+    async function chargerPianoReel() {
+      const base = 'https://tonejs.github.io/audio/salamander/', sources = [];
+      for (let oct = 1; oct <= 7; oct++) [['C', 0], ['Ds', 3], ['Fs', 6], ['A', 9]].forEach(([n, d]) => { const midi = 12 * (oct + 1) + d; if (midi <= 96) sources.push([midi, n + oct]); });
+      const dec = new OfflineAudioContext(1, 1, 48000);
+      const bufs = await Promise.all(sources.map(async ([midi, n]) => [midi, await dec.decodeAudioData(await (await fetch(base + n + '.mp3')).arrayBuffer())]));
+      for (let midi = 26; midi <= 98; midi++) {
+        const [m0, src] = bufs.reduce((a, b) => (Math.abs(b[0] - midi) < Math.abs(a[0] - midi) ? b : a));
+        const vitesse = Math.pow(2, (midi - m0) / 12), duree = Math.min(7, src.duration / vitesse);
+        const ctx = new OfflineAudioContext(1, Math.ceil(duree * 48000), 48000);
+        const n = ctx.createBufferSource(), g = ctx.createGain();
+        n.buffer = src; n.playbackRate.value = vitesse;
+        g.gain.setValueAtTime(1, Math.max(0, duree - 0.5)); g.gain.linearRampToValueAtTime(0, duree);
+        n.connect(g).connect(ctx.destination); n.start();
+        const out = await ctx.startRendering(), d = out.getChannelData(0);
+        let crete = 0;
+        for (let i = 0; i < d.length; i++) crete = Math.max(crete, Math.abs(d[i]));
+        for (let i = 0; i < d.length; i++) d[i] *= 0.9 / crete;
+        reel.set(midi, out);
+      }
+    }
+
+    async function lancer(inst) {
+      if (inst === 'pianoReel' && !reel.size) {
+        $('etat').textContent = 'Chargement du piano réel…';
+        try { await chargerPianoReel(); } catch (e) { $('etat').textContent = 'Le piano réel n’a pas pu être chargé (Internet indisponible ?).'; return; }
+      }
+      actif = inst;
+      const tenu = inst === 'flute' || inst === 'violoncelle';
+      // la berceuse est l'air du voyage : elle se joue dans le tableau choisi ; les autres, dans le premier
+      audio.essai = { air: air === 'berceuse' ? null : air, chant: inst, main: tenu ? 'clavier' : inst, octave: +$('octave').value, sansNappe: !$('nappe').checked, sansMain: !$('main').checked, sansPleurage: !$('pleurage').checked };
+      $('tab').disabled = air !== 'berceuse';
+      audio.start(+$('tab').value);
+      for (const [midi, buf] of reel) audio.luthier.notes.set('pianoReel:' + midi, buf);     // le luthier fait le tri à chaque départ
+      audio.b = $('peinte').value / 100;          // la musique part tout de suite au niveau voulu
+      audio.lieux.gain.value = 0;                 // ni lieu ni bruits du geste : on écoute le timbre
+      audio.gestes.gain.value = 0;
+      reglages();
+      joue = true;
+      for (const b of $('insts').children) b.classList.toggle('actif', b.dataset.inst === inst);
+      for (const b of $('airs').children) b.classList.toggle('actif', b.dataset.air === air);
+      enEcoute = `En écoute : ${AIRS[air].nom}, ${INSTS.find((x) => x[0] === inst)[1].toLowerCase()}`;
+      $('etat').textContent = enEcoute;
+    }
+    function reglages() {
+      if (!audio.ctx) return;
+      for (const g of audio.retours) g.gain.value = $('salle').checked ? 0.9 : 0;
+      audio.pleurage.gain.setTargetAtTime($('pleurage').checked ? (audio.part.pleurage ?? 1) : 0, audio.ctx.currentTime, 0.05);
+      if (audio.essai) Object.assign(audio.essai, { sansPleurage: !$('pleurage').checked, octave: +$('octave').value, sansNappe: !$('nappe').checked, sansMain: !$('main').checked });
+    }
+
+    Object.entries(AIRS).forEach(([cle, a], i) => {
+      const b = document.createElement('button');
+      b.dataset.air = cle;
+      b.innerHTML = `<b>${'ABCDEFGHIJKL'[i]}</b>${a.nom}<small>${a.detail}</small>`;
+      b.addEventListener('click', () => { air = cle; lancer(a.instrument || choisi || 'pianoA'); });
+      $('airs').append(b);
+    });
+    INSTS.forEach(([inst, nom, detail], i) => {
+      const b = document.createElement('button');
+      b.dataset.inst = inst;
+      b.innerHTML = `<b>${i + 1}</b>${nom}<small>${detail}</small>`;
+      b.addEventListener('click', () => { choisi = inst; lancer(inst); });
+      $('insts').append(b);
+    });
+    for (const id of ['nappe', 'salle', 'pleurage', 'main', 'octave']) $(id).addEventListener('change', reglages);
+    $('peinte').addEventListener('input', () => { $('pct').textContent = `${$('peinte').value} %`; });
+    $('tab').addEventListener('change', () => { if (actif) lancer(actif); });
+    $('stop').addEventListener('click', () => { audio.silence(); joue = false; enEcoute = ''; $('etat').textContent = ''; for (const b of [...$('insts').children, ...$('airs').children]) b.classList.remove('actif'); });
+
+    let avant = performance.now();
+    function image(t) {
+      requestAnimationFrame(image);
+      const dt = Math.min((t - avant) / 1000, 0.05);
+      avant = t;
+      if (!joue) return;
+      audio.update(dt, { progress: $('peinte').value / 100, voyage: 0, altitude: 0, speed: 0, vy: 0, ground: false, hold: false, elan: 0, danger: false, blanc: 0 });
+      // un morceau long : où l'on en est
+      const p = audio.part;
+      if (p && p.forme) $('etat').textContent = `${enEcoute} — ${NOMS_PARTIES[audio.partie]}, mesure ${audio.mes + 1} sur ${p.air[audio.partie].length}`;
+    }
+    requestAnimationFrame(image);
+    window.__essai = { audio, lancer };
+    $('airs').children[0].classList.add('actif');
+  </script>
+</body>
+</html>
