@@ -9,7 +9,6 @@
 //     il se remplit et l'accompagnement entre, couche après couche, à mesure que la toile se peint ;
 //   - une toile achevée se conclut par une cadence ; chaque cadre franchi s'ouvre sur les premières
 //     notes du thème, dans la tonalité et la voix du nouveau peintre ;
-//   - chaque plongeon parfait joue la note suivante du thème : une série de plongeons le chante ;
 //   - le Blanc qui approche éteint la musique comme il efface la peinture.
 
 import { rendre, rendrePercussion, rendreGoutte, salle, bruit, alea, mtof, INSTRUMENTS } from './lutherie.js';
@@ -188,9 +187,6 @@ export class AudioEngine {
     this.annonce = 0;            // mesures d'annonce restantes après un cadre : le thème s'y présente
     this.coda = null;            // après l'achèvement : 'attente', 'cadence', puis 'tenue' jusqu'au cadre
     this.epilogue = false;
-    this.fil = 0;                // où en est le thème que jouent les plongeons parfaits
-    this.rangCollecte = 0;
-    this.derniereCollecte = 0;
     this.danger = false;
     this.elan = 0;
     this.mort = false;
@@ -219,7 +215,6 @@ export class AudioEngine {
     this.fini = false;
     this.epilogue = false;
     this.coda = null;
-    this.fil = 0;
     this.b = 0;
     this.sortie.gain.cancelScheduledValues(t);
     this.sortie.gain.setTargetAtTime(1, t, 0.5);
@@ -895,7 +890,7 @@ export class AudioEngine {
   }
 
   // Une note du geste : l'instrument à cordes pincées du tableau, sèche, dans un registre médium
-  _toucher(midi, t, vel, echo) {
+  _toucher(midi, t, vel) {
     const p = this.part;
     midi = this._accorder(midi);
     const voix = p.voix.find((v) => ['harpe', 'koto', 'guitare', 'kalimba', 'handpan', 'vibraphone'].includes(v.inst));
@@ -904,7 +899,6 @@ export class AudioEngine {
     while (midi > 79) midi -= 12;
     while (midi < 60) midi += 12;
     this._note(inst, midi, t, vel, { vers: this.touche, gain: 1.8 });
-    if (echo) this._note(inst, midi, t + 0.3, vel * 0.4, { vers: this.touche, gain: 1.8 });
   }
 
   // Envol : un souffle qui monte
@@ -913,30 +907,18 @@ export class AudioEngine {
     this._souffle(this.ctx.currentTime, 0.5, 380, 1100, 0.2 + 0.15 * clamp(power / 30, 0, 1));
   }
 
-  // Lumière ramassée : une note de cordes tenue, très légère, tirée de l'accord en cours ; les
-  // lumières ramassées de suite en montent les notes une à une
+  // Lumière ramassée : aucun son, seule l'impulsion visuelle (une note à chaque lumière brouillait la musique)
   collect() {
-    if (this.muet || !this.plan) return;
-    const t = this.ctx.currentTime;
-    this.pulseQueue.push(t);
-    if (t - this.derniereCollecte < 0.8) return;
-    if (t - this.derniereCollecte > 4) this.rangCollecte = 0;
-    this.derniereCollecte = t;
-    const h = this.plan.h, notes = [...h.v, h.v[0] + 12, h.v[1] + 12];
-    this._corde(notes[this.rangCollecte++ % notes.length], t, 0.9, 0.34, 0.5, 2.4);
+    if (this.muet) return;
+    this.pulseQueue.push(this.ctx.currentTime);
   }
 
-  // Plongeon parfait : un coup sourd, puis la note suivante du thème, une seule fois, et son écho.
-  // Une série de plongeons parfaits chante le thème ; la série rompue, il reprend au début.
-  perfect(chain = 1) {
+  // Plongeon parfait : un coup sourd et un souffle, sans note (elle se superposait à la mélodie)
+  perfect() {
     if (this.muet) return;
     const t = this.ctx.currentTime;
-    if (chain <= 1) this.fil = 0;
-    const notes = this.part.melodie.flat();
-    const n = notes[this.fil++ % notes.length];
     this._percussion('tambour', t, 0.4);
     this._souffle(t, 0.35, 1400, 420, 0.1);
-    this._toucher(n.midi, t, 0.62, true);
     this.pulseQueue.push(t);
   }
 
@@ -962,8 +944,8 @@ export class AudioEngine {
   life() {
     if (this.muet) return;
     const t = this.ctx.currentTime, p = this.part, base = p.chant.base;
-    this._toucher(base + p.penta[2] - p.penta[0], t, 0.4, false);
-    this._toucher(base + p.penta[3] - p.penta[0], t + 0.14, 0.46, false);
+    this._toucher(base + p.penta[2] - p.penta[0], t, 0.4);
+    this._toucher(base + p.penta[3] - p.penta[0], t + 0.14, 0.46);
   }
 
   // Coup d'aile : deux battements d'air et la quinte du ton
@@ -972,7 +954,7 @@ export class AudioEngine {
     const t = this.ctx.currentTime, p = this.part;
     this._souffle(t, 0.16, 500, 1500, 0.3, null, 0.7);
     this._souffle(t + 0.1, 0.2, 600, 1700, 0.22, null, 0.7);
-    this._toucher(p.chant.base + p.penta[3] - p.penta[0], t + 0.02, 0.36, false);
+    this._toucher(p.chant.base + p.penta[3] - p.penta[0], t + 0.02, 0.36);
     this.pulseQueue.push(t);
   }
 
