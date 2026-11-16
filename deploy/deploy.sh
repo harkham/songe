@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 HOST=minipc
 TAG="$(date +%Y%m%d-%H%M%S)"
 
-tar czf - index.html main.js world.js audio.js shaders.js tableaux.js decors.js deploy \
+tar czf - index.html main.js world.js audio.js lutherie.js partition.js shaders.js tableaux.js decors.js deploy \
   | ssh "$HOST" 'rm -rf ~/songe-build && mkdir ~/songe-build && tar xzf - -C ~/songe-build'
 
 ssh "$HOST" "set -e; export KUBECONFIG=~/.kube/config; cd ~/songe-build

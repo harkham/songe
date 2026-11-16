@@ -261,7 +261,7 @@ function withVeil(fn) {
 }
 
 function startGame(mode) {
-  audio.start(tableau(0).music);
+  audio.start(0);
   withVeil(() => {
     world.autopilot = false;
     world.reset(mode);
@@ -280,6 +280,7 @@ function startGame(mode) {
 
 // Version de dev : reprendre après la mort, au même endroit, score et toile conservés
 function continuer() {
+  audio.reprendre(world.tabIndex);
   withVeil(() => {
     world.revive();
     state = 'jeu';
@@ -293,6 +294,7 @@ function continuer() {
 }
 
 function toMenu() {
+  audio.silence();
   withVeil(() => {
     world.autopilot = true;
     world.reset('paisible');
@@ -449,8 +451,8 @@ let hurtFx = 0;
 function handleEvents(events) {
   for (const e of events) {
     switch (e.type) {
-      case 'takeoff': audio.takeoff(); break;
-      case 'collect': audio.collect(e.kind); break;
+      case 'takeoff': audio.takeoff(e.power); break;
+      case 'collect': audio.collect(); break;
       case 'land':
         if (e.perfect) {
           addShock(e.x, e.y, tableau(world.tabIndex).shock, 1);
@@ -499,7 +501,7 @@ function handleEvents(events) {
       case 'gate':
         if (state === 'jeu') showToile(e.index);
         flash = 0.8; aberrPulse = 0.6;
-        audio.gate();
+        audio.gate(e.index);
         break;
     }
   }
@@ -525,11 +527,10 @@ function frame(now) {
   const survie = world.mode === 'survie' && state !== 'titre';
 
   audio.update(dtReal, {
-    altitude: v.y, speed: v.speed, vy: v.vy, ground: v.ground, hold: world.hold,
-    music: tableau(world.tabIndex).music, voyage: Math.min(1, world.tabIndex / (TOILES - 1)), progress: world.progress, fever: world.fever,
+    altitude: v.y, speed: v.speed, vy: v.vy, ground: v.ground, hold: world.hold, elan: world.elan,
+    voyage: Math.min(1, world.tabIndex / (TOILES - 1)), progress: world.progress,
     danger: survie && world.playing && world.lives === 1,
     blanc: survie && world.playing ? clamp(1 - (world.player.x - world.blancX) / 60, 0, 1) : 0,
-    alive: world.alive,
   });
 
   updateCamera(dtReal, false);
