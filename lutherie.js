@@ -188,17 +188,7 @@ function pincee(sr, f0, o, rand) {
     }
   }
   if (o.pli) out = plier(out, sr, o.pli);
-  if (o.coup) {
-    // la table d'harmonie reçoit le choc du doigt : bref bruit sourd
-    const m = Math.min(out.length, (sr * 0.09) | 0);
-    const c = new Float32Array(m);
-    for (let i = 0; i < m; i++) c[i] = (rand() * 2 - 1) * Math.exp(-i / (sr * 0.018));
-    biquad(c, sr, 'lowpass', o.coupF ?? 180, 0.8);
-    let e = 0;
-    for (let i = 0; i < Math.min(out.length, 4096); i++) e = Math.max(e, Math.abs(out[i]));
-    normaliser(c, e * o.coup);
-    for (let i = 0; i < m; i++) out[i] += c[i];
-  }
+  if (o.coup) choc(out, sr, rand, o.coup, o.coupF ?? 180);      // la table d'harmonie reçoit le choc du doigt
   return out;
 }
 
@@ -206,7 +196,31 @@ function pincee(sr, f0, o, rand) {
 /*  Lames, tines, cloches de bois : synthèse modale                            */
 /* -------------------------------------------------------------------------- */
 
-// Chaque mode de vibration est une sinusoïde amortie (résonateur à deux pôles), avec sa propre
+// Une sinusoïde amortie (résonateur à deux pôles), ajoutée à `out` : la brique des lames et du piano
+function resonateur(out, sr, f, amp, t60) {
+  const w = TAU * f / sr, r = Math.pow(10, -3 / (t60 * sr));
+  const a1 = 2 * r * Math.cos(w), a2 = -r * r, L = Math.min(out.length, Math.ceil(sr * t60 * 1.3));
+  let y2 = 0, y1 = amp * r * Math.sin(w);
+  if (L > 1) out[1] += y1;
+  for (let i = 2; i < L; i++) {
+    const y = a1 * y1 + a2 * y2;
+    y2 = y1; y1 = y;
+    out[i] += y;
+  }
+}
+
+// Bref bruit sourd ajouté au début d'une note : le doigt sur la table, le feutre du marteau
+function choc(out, sr, rand, part, f) {
+  const m = Math.min(out.length, (sr * 0.09) | 0), c = new Float32Array(m);
+  for (let i = 0; i < m; i++) c[i] = (rand() * 2 - 1) * Math.exp(-i / (sr * 0.018));
+  biquad(c, sr, 'lowpass', f, 0.8);
+  let e = 0;
+  for (let i = 0; i < Math.min(out.length, 4096); i++) e = Math.max(e, Math.abs(out[i]));
+  normaliser(c, e * part);
+  for (let i = 0; i < m; i++) out[i] += c[i];
+}
+
+// Chaque mode de vibration est une sinusoïde amortie, avec sa propre
 // durée. Les rapports de fréquence font le caractère : 1-4-10 pour une lame accordée de marimba,
 // 1-5,8-9,3 pour la tine d'une kalimba. Un bref bruit filtré figure la mailloche ou le pouce.
 function lames(sr, f0, o, rand) {
@@ -214,20 +228,10 @@ function lames(sr, f0, o, rand) {
   const n = Math.ceil(sr * Math.min(o.long ?? 6, t60 * 1.1 + 0.15));
   const out = new Float32Array(n);
   for (const [ratio, amp, part] of o.modes) {
-    const f = f0 * ratio;
-    if (f > sr * 0.45) continue;
-    const w = TAU * f / sr, r = Math.pow(10, -3 / (t60 * part * sr));
-    const a1 = 2 * r * Math.cos(w), a2 = -r * r;
-    let y2 = 0, y1 = amp * r * Math.sin(w);
-    if (n > 1) out[1] += y1;
-    for (let i = 2; i < n; i++) {
-      const y = a1 * y1 + a2 * y2;
-      y2 = y1; y1 = y;
-      out[i] += y;
-    }
+    if (f0 * ratio < sr * 0.45) resonateur(out, sr, f0 * ratio, amp, t60 * part);
   }
-  // attaque adoucie sur deux millièmes de seconde
-  const na = (sr * 0.002) | 0;
+  // attaque adoucie : deux millièmes de seconde, ou davantage pour un toucher feutré
+  const na = (sr * (o.attaque ?? 0.002)) | 0;
   for (let i = 0; i < na; i++) out[i] *= 0.5 - 0.5 * Math.cos(Math.PI * i / na);
   if (o.trem) {
     // vibraphone : les disques tournants font respirer le son
@@ -243,6 +247,39 @@ function lames(sr, f0, o, rand) {
     normaliser(c, amp);
     for (let i = 0; i < m; i++) out[i] += c[i];
   }
+  if (o.coupe) biquad(out, sr, 'lowpass', o.coupe, 0.6);
+  return out;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Piano : synthèse additive                                                  */
+/* -------------------------------------------------------------------------- */
+
+// La note est la somme de ses partiels, chacun avec sa force et sa durée. Ce qui fait un piano et
+// non une harpe : les partiels ne sont pas des multiples exacts de la fondamentale (la corde d'acier
+// est raide, ils sont un peu trop hauts, de plus en plus) ; chaque note a plusieurs cordes jamais
+// tout à fait à l'unisson, dont le battement prolonge la tenue ; le marteau feutré arrondit
+// l'attaque et y laisse un bruit sourd.
+function additif(sr, f0, o, rand) {
+  const midi = 69 + 12 * Math.log2(f0 / 440);
+  const B = Math.max(0.0002, o.raideur * Math.pow(2, (midi - 57) / 14));
+  const t60 = tenue(o, f0);
+  const out = new Float32Array(Math.ceil(sr * Math.min(o.long ?? 6, t60 * 1.1 + 0.2)));
+  const utiles = o.partiels * Math.pow(261.6 / f0, 0.3);     // moins de partiels dans l'aigu
+  for (let k = 1; k <= 32; k++) {
+    const f = k * f0 * Math.sqrt(1 + B * k * k);
+    if (f > sr * 0.45) break;
+    // le point de frappe du marteau creuse certains partiels (un sur huit environ)
+    const amp = Math.pow(k, -o.spectre) * Math.exp(-(k - 1) / utiles) * (0.35 + 0.65 * Math.abs(Math.sin(k * Math.PI * o.pos)));
+    if (amp < 2e-4) break;
+    const tk = t60 / (1 + o.amorti * Math.pow(k - 1, 1.3));
+    resonateur(out, sr, f, amp, tk);
+    resonateur(out, sr, f * Math.pow(2, o.unisson * (rand() * 2 - 1) / 1200), amp * 0.45, tk * 1.5);
+  }
+  const na = (sr * o.attaque) | 0;
+  for (let i = 0; i < na; i++) out[i] *= 0.5 - 0.5 * Math.cos(Math.PI * i / na);
+  if (o.coup) choc(out, sr, rand, o.coup, o.coupF ?? 400);
+  for (const [f, q, db] of o.caisse ?? []) biquad(out, sr, 'peaking', f, q, db);
   if (o.coupe) biquad(out, sr, 'lowpass', o.coupe, 0.6);
   return out;
 }
@@ -310,6 +347,15 @@ function souffle(sr, o, rand) {
   return out;
 }
 
+// Caisse claire feutrée : un souffle court et le « toc » de la peau, comme sur un vieux disque
+function caisse(sr, rand) {
+  const out = souffle(sr, { long: 0.22, att: 0.001, tau: 0.05, f: 1700, q: 0.8, haut: 500 }, rand);
+  const peauF = peau(sr, { long: 0.22, f0: 230, f1: 175, chute: 0.02, tau: 0.045 }, rand);
+  normaliser(out, 1); normaliser(peauF, 0.6);
+  for (let i = 0; i < out.length && i < peauF.length; i++) out[i] += peauF[i];
+  return biquad(out, sr, 'lowpass', 5000, 0.6);
+}
+
 // Goutte d'eau ou de peinture : la bulle qui se referme fait monter la note en un éclair
 function goutte(sr, f0) {
   const n = (sr * 0.22) | 0, out = new Float32Array(n);
@@ -360,6 +406,27 @@ export const INSTRUMENTS = {
     pos: 0.12, marteau: 0.0009, eclat: 0.5, choeur: [[1.3, 0.8], [-1.7, 0.7]],
     caisse: [[115, 1, 2], [250, 1, 2.5], [470, 1.2, 1.5]], coup: 0.1, coupF: 320, coupe: 6500, demi: true,
   },
+  // piano par synthèse additive : partiels légèrement trop hauts, deux cordes par partiel, marteau feutré
+  pianoA: {
+    type: 'additif', t60: 6.5, fref: 261.6, pente: 0.75, t60min: 1.6, t60max: 10, long: 6,
+    raideur: 0.00035, partiels: 7, spectre: 1.2, pos: 0.125, amorti: 0.05, unisson: 1.4, attaque: 0.005,
+    coup: 0.1, coupF: 420, caisse: [[115, 1, 2], [250, 1, 2]], coupe: 6500, demi: true,
+  },
+  // clavier doux : presque une sinusoïde, attaque ronde, aucune corde
+  clavier: {
+    type: 'lames', t60: 3.2, fref: 440, pente: 0.45, t60min: 1.4, t60max: 5, attaque: 0.008,
+    modes: [[1, 1, 1], [2, 0.28, 0.6], [3, 0.1, 0.4], [4, 0.04, 0.25], [5, 0.015, 0.2]], coupe: 5000, demi: true,
+  },
+  // verre : une note qui naît doucement et flotte longtemps
+  verre: {
+    type: 'lames', t60: 3.8, fref: 440, pente: 0.4, t60min: 2, t60max: 5.5, attaque: 0.045,
+    modes: [[1, 1, 1], [2, 0.12, 0.5], [3, 0.03, 0.3]], coupe: 4500, demi: true,
+  },
+  // basse ronde : presque une sinusoïde, attaque douce, note courte
+  basseDouce: {
+    type: 'lames', t60: 1.0, fref: 110, pente: 0.3, t60min: 0.6, t60max: 1.6, attaque: 0.006,
+    modes: [[1, 1, 1], [2, 0.3, 0.5], [3, 0.08, 0.3]], coupe: 1800, demi: true,
+  },
   // --- lames et tines
   kalimba: {
     type: 'lames', t60: 2.4, fref: 440, pente: 0.4, t60min: 0.9, t60max: 3.5,
@@ -387,11 +454,15 @@ export const INSTRUMENTS = {
     clic: [0.28, 600, 0.8, 9], coupe: 5000, demi: true,
   },
   // --- piano électrique
+  rhodesDoux: { type: 'fm', t60: 5, fref: 220, pente: 0.45, t60min: 1.6, t60max: 6.5, long: 5, indice: 0.6, ti: 0.4, tine: 0.05, coupe: 4500, demi: true },
   rhodes: { type: 'fm', t60: 5, fref: 220, pente: 0.45, t60min: 1.6, t60max: 6.5, long: 5, indice: 1.25, ti: 0.3, tine: 0.13, coupe: 5000, demi: true },
 };
 
 // Percussions : pas de hauteur de note, un simple nom
 export const PERCUSSIONS = {
+  kick: (sr, r) => peau(sr, { long: 0.45, f0: 115, f1: 47, chute: 0.04, tau: 0.15, paume: 0.12, paumeF: 250 }, r),
+  caisse: (sr, r) => caisse(sr, r),
+  charley: (sr, r) => souffle(sr, { long: 0.07, att: 0.001, tau: 0.014, f: 5500, q: 1.2, haut: 3500 }, r),
   tambour: (sr, r) => peau(sr, { long: 0.6, f0: 150, f1: 66, chute: 0.03, tau: 0.15, paume: 0.22, paumeF: 500 }, r),
   tambourin: (sr, r) => peau(sr, { long: 0.35, f0: 330, f1: 205, chute: 0.02, tau: 0.075, paume: 0.3, paumeF: 1200 }, r),
   coeur: (sr, r) => peau(sr, { long: 0.5, f0: 82, f1: 46, chute: 0.035, tau: 0.13 }, r),
@@ -407,7 +478,8 @@ export function rendre(nom, midi, srMoteur) {
   const o = INSTRUMENTS[nom];
   const sr = o.demi ? srMoteur / 2 : srMoteur;
   const f0 = mtof(midi), rand = alea(midi * 7919 + nom.length * 104729);
-  const data = o.type === 'corde' ? pincee(sr, f0, o, rand) : o.type === 'lames' ? lames(sr, f0, o, rand) : pianoElectrique(sr, f0, o);
+  const data = o.type === 'corde' ? pincee(sr, f0, o, rand) : o.type === 'lames' ? lames(sr, f0, o, rand)
+    : o.type === 'additif' ? additif(sr, f0, o, rand) : pianoElectrique(sr, f0, o);
   return { data: fondu(normaliser(data), sr), sr };
 }
 

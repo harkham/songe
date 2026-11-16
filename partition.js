@@ -331,27 +331,36 @@ const EPILOGUE_MINEUR = { ...EPILOGUE, nom: 'Épilogue mineur', gamme: MIN, bpm:
 // Croches balancées : sur une grille de trois pas par temps, la seconde croche tombe au troisième pas
 const balance = (pas) => Math.floor(pas / 2) * 3 + (pas % 2 ? 2 : 0);
 
+// Hauteur d'un degré : 1 est la tonique, 8 son octave, 0 la note juste en dessous, -1 celle d'avant...
+// Un demi (6.5) hausse le degré d'un demi-ton : c'est ainsi que s'écrivent les notes étrangères à la gamme.
+const hauteur = (t, degre, base = t.chant.base) => {
+  const d = Math.floor(degre) - 1;
+  return base + t.gamme[((d % 7) + 7) % 7] + 12 * Math.floor(d / 7) + (degre % 1 ? 1 : 0);
+};
+
 // L'air dans un tableau. Chaque note : { pas, duree, midi, rang, lie }.
 // rang 0 : l'accroche (la levée, une mesure, et la note longue qui suit), telle qu'elle revient aux
 // mesures 1 et 5 : c'est tout ce qu'on entend sur une toile à peine peinte ; rang 1 : le reste.
-function chanter(t) {
+function chanter(t, air = AIR) {
   const note = ([pas, duree, degre], rang) => {
-    const d = degre - 1;
     const p0 = t.ternaire ? balance(pas) : pas, p1 = t.ternaire ? balance(pas + duree) : pas + duree;
-    return { pas: p0, duree: p1 - p0, midi: t.chant.base + t.gamme[d % 7] + 12 * Math.floor(d / 7), rang };
+    return { pas: p0, duree: p1 - p0, midi: hauteur(t, degre), rang };
   };
   const lier = (notes) => notes.forEach((n, k) => { n.lie = k < notes.length - 1 && n.pas + n.duree >= notes[k + 1].pas; });
-  const partie = (nom) => AIR[nom].map((mes, m) => {
-    const accroche = (k, pas) => nom === 'A' && (m === 0 || m === 4 || ((m === 1 || m === 5) && k === 0) || (m === 3 && pas >= 5));
+  const partie = (nom) => (air[nom] || air.A).map((mes, m) => {
+    // l'accroche : pour l'air du voyage, la figure des mesures 1 et 5 ; pour un air à l'essai, ses deux premières mesures
+    const accroche = (k, pas) => nom === 'A' && (air === AIR
+      ? m === 0 || m === 4 || ((m === 1 || m === 5) && k === 0) || (m === 3 && pas >= 5)
+      : m < 2);
     const notes = mes.map((n, k) => note(n, accroche(k, n[0]) ? 0 : 1));
     lier(notes);
     return notes;
   });
-  const levee = (nom) => { const notes = AIR.levee[nom].map((n) => note(n, nom === 'A' ? 0 : 1)); lier(notes); return notes; };
+  const levee = (nom) => { const notes = ((air.levee || {})[nom] || []).map((n) => note(n, nom === 'A' ? 0 : 1)); lier(notes); return notes; };
   return { A: partie('A'), B: partie('B'), levee: { A: levee('A'), B: levee('B') } };
 }
 
-function preparer(t) {
+function preparer(t, air) {
   const [fb, fv] = t.fenetres;
   const h = disposer([...t.accords.A, ...t.accords.B], fb, fv);
   return {
@@ -359,7 +368,7 @@ function preparer(t) {
     pasParMesure: t.ternaire ? 12 : 8,
     dureePas: 60 / t.bpm / (t.ternaire ? 3 : 2),
     harmonie: { A: h.slice(0, 8), B: h.slice(8) },
-    air: chanter(t),
+    air: chanter(t, air),
     tonique: classe(t.ton),
   };
 }
@@ -378,3 +387,465 @@ export function partition(i, suite = false) {
   }
   return p;
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Airs à l'essai (essai.html)                                                */
+/* -------------------------------------------------------------------------- */
+
+// D'autres mélodies, pour choisir à l'oreille. Chacune a ses accords (écrits en do majeur), son
+// tempo et sa main gauche ; elles se jouent dans le ton du premier tableau.
+const croches = (degres) => degres.map((d, k) => [k, 1, d]);
+const BALANCEMENT = [{ de: 0, m: [[0, 'B', 0.52, 8], [2, '1', 0.3, 3], [4, '2', 0.34, 3], [6, '1', 0.28, 2]] }];
+
+export const AIRS = {
+  berceuse: {
+    nom: 'La berceuse', detail: 'l’air actuel : trois notes qui montent, une note longue, un petit tour',
+    air: AIR, bpm: 76, accords: MAJEUR, fenetres: [[38, 49], [50, 64]], main: MAIN_GAUCHE,
+  },
+  // Une main gauche qui avance sans cesse (trois, trois, deux) sous un chant de notes longues
+  elan: {
+    nom: 'L’élan', detail: 'une main gauche qui roule sans s’arrêter, un chant large par-dessus',
+    bpm: 88, fenetres: [[38, 49], [47, 59]],
+    air: {
+      A: [
+        [[0, 6, 3], [6, 2, 2]], [[0, 6, 1], [6, 2, 2]], [[0, 4, 3], [4, 4, 5]], [[0, 8, 2]],
+        [[0, 6, 3], [6, 2, 2]], [[0, 6, 1], [6, 2, -1]], [[0, 4, -2], [4, 4, 1]], [[0, 6, 2]],
+      ],
+      B: [
+        [[0, 6, 6], [6, 2, 5]], [[0, 6, 3], [6, 2, 5]], [[0, 4, 6], [4, 4, 8]], [[0, 8, 7]],
+        [[0, 6, 6], [6, 2, 5]], [[0, 6, 3], [6, 2, 2]], [[0, 4, 2], [4, 4, 5]], [[0, 8, 1]],
+      ],
+    },
+    accords: { A: ['Am7', 'Fmaj9', 'C', 'G', 'Am7', 'Fmaj9', 'C', 'G'], B: ['Fmaj9', 'C', 'Am7', 'G', 'Fmaj9', 'C', 'G', 'C'] },
+    main: [{ de: 0, m: [[0, 'B', 0.52, 3], [1, '1', 0.3, 2], [2, '2', 0.32, 2], [3, '0', 0.38, 3], [4, '1', 0.3, 2], [5, '2', 0.32, 2], [6, '0', 0.38, 2], [7, '1', 0.3, 1]] }],
+  },
+  // Une note brève puis une longue, lancée par un grand saut : un appel, repris de plus en plus haut
+  appel: {
+    nom: 'L’appel', detail: 'une note brève, un grand saut, une note longue : un appel repris de plus en plus haut',
+    bpm: 72, fenetres: [[38, 49], [50, 64]],
+    air: {
+      A: [
+        [[0, 2, 3], [2, 6, 8]], [[0, 2, 7], [2, 6, 5]], [[0, 2, 6], [2, 6, 10]], [[0, 2, 9], [2, 2, 8], [4, 4, 6]],
+        [[0, 2, 3], [2, 6, 8]], [[0, 2, 7], [2, 6, 9]], [[0, 4, 10], [4, 2, 9], [6, 2, 8]], [[0, 8, 8]],
+      ],
+      B: [
+        [[0, 2, 8], [2, 6, 6]], [[0, 2, 6], [2, 6, 4]], [[0, 2, 5], [2, 6, 3]], [[0, 8, 2]],
+        [[0, 2, 8], [2, 6, 6]], [[0, 2, 6], [2, 6, 8]], [[0, 4, 7], [4, 4, 9]], [[0, 6, 9]],
+      ],
+    },
+    accords: { A: ['C', 'G', 'Am7', 'Fmaj7', 'C', 'G', 'Fmaj9', 'C'], B: ['Am7', 'F6/9', 'C', 'G', 'Am7', 'F6/9', 'G', 'G'] },
+    main: BALANCEMENT,
+  },
+  // Deux croches qui montent, un sommet tenu, trois notes qui redescendent : la figure tourne et grimpe
+  ritournelle: {
+    nom: 'La ritournelle', detail: 'vive, en mineur : une figure qui tourne et grimpe, comme un manège',
+    bpm: 100, fenetres: [[38, 49], [45, 59]],
+    air: {
+      A: [
+        [[0, 1, -1], [1, 1, 1], [2, 2, 3], [4, 1, 2], [5, 1, 1], [6, 2, 0]],
+        [[0, 1, 1], [1, 1, 3], [2, 2, 5], [4, 1, 3], [5, 1, 2], [6, 2, 1]],
+        [[0, 1, 0], [1, 1, 2], [2, 2, 5], [4, 1, 4], [5, 1, 3], [6, 2, 2]],
+        [[0, 1, -1], [1, 1, 2], [2, 2, 4], [4, 2, 3], [6, 2, 2]],
+        [[0, 1, -1], [1, 1, 1], [2, 2, 3], [4, 1, 2], [5, 1, 1], [6, 2, 0]],
+        [[0, 1, 1], [1, 1, 3], [2, 2, 5], [4, 1, 3], [5, 1, 2], [6, 2, 1]],
+        [[0, 1, 0], [1, 1, 2], [2, 2, 5], [4, 1, 4], [5, 1, 3], [6, 2, 2]],
+        [[0, 2, 3], [2, 2, 2], [4, 4, 0]],
+      ],
+      B: [
+        [[0, 3, 6], [3, 1, 5], [4, 4, 4]], [[0, 3, 5], [3, 1, 3], [4, 4, 1]], [[0, 3, 2], [3, 1, 3], [4, 4, 5]], [[0, 8, 3]],
+        [[0, 3, 6], [3, 1, 5], [4, 4, 4]], [[0, 3, 5], [3, 1, 3], [4, 4, 1]], [[0, 3, 2], [3, 1, 1], [4, 4, 0]], [[0, 8, -1]],
+      ],
+    },
+    accords: { A: ['Am', 'C', 'G', 'Dm7', 'Am', 'C', 'G', 'Em7'], B: ['F', 'C', 'G', 'Am', 'F', 'C', 'G', 'Am'] },
+    main: [{ de: 0, m: [[0, 'B', 0.52, 2], [1, '1', 0.26, 1], [2, '2', 0.3, 1], [3, '1', 0.26, 1], [4, '0', 0.38, 2], [5, '1', 0.26, 1], [6, '2', 0.3, 1], [7, '1', 0.26, 1]] }],
+  },
+  // Une note qui ne bouge pas, et sous elle une ligne qui descend marche à marche : hypnotique
+  vertige: {
+    nom: 'Le vertige', detail: 'hypnotique : une note immobile, et sous elle une ligne qui descend sans fin',
+    bpm: 66, fenetres: [[38, 49], [50, 64]],
+    air: {
+      A: [
+        croches([3, 6, 2, 6, 1, 6, 0, 6]), croches([2, 5, 1, 5, 0, 5, -1, 5]), croches([1, 3, 0, 3, -1, 3, -2, 3]), croches([0, 2, -1, 2, -2, 2, -1, 2]),
+        croches([3, 6, 2, 6, 1, 6, 0, 6]), croches([2, 5, 1, 5, 0, 5, -1, 5]), croches([1, 3, 0, 3, -1, 3, -2, 3]), croches([0, 2, -1, 2, -2, 2, -1, 2]),
+      ],
+      B: [
+        croches([1, 6, 2, 6, 3, 6, 4, 6]), croches([0, 5, 1, 5, 2, 5, 3, 5]), croches([1, 6, 2, 6, 3, 6, 5, 6]), croches([0, 2, -1, 2, -2, 2, -1, 2]),
+        croches([1, 6, 2, 6, 3, 6, 4, 6]), croches([0, 5, 1, 5, 2, 5, 3, 5]), croches([1, 6, 2, 6, 3, 6, 5, 6]), croches([0, 2, -1, 2, -2, 2, -1, 2]),
+      ],
+    },
+    accords: { A: ['Fmaj7', 'C', 'Am', 'G', 'Fmaj7', 'C', 'Am', 'G'], B: ['Fmaj7', 'G', 'Am', 'G', 'Fmaj7', 'G', 'Am', 'G'] },
+    main: [{ de: 0, m: [[0, 'B', 0.52, 8], [4, 'Q', 0.3, 4]] }],
+  },
+};
+
+/* -------------------------------------------------------------------------- */
+/*  « Le songe » : un morceau long, à la manière de C418                       */
+/* -------------------------------------------------------------------------- */
+
+// Ce n'est plus une boucle de huit mesures mais un morceau de trois minutes qui se déploie : une
+// main gauche en arche qui tourne seule, puis l'air par-dessus ; il revient plus étoffé ; un pont
+// où la main gauche se tait et pose des accords ; un sommet à l'octave ; un retour dépouillé ; une
+// fin qui se défait, et du silence avant de recommencer.
+//
+// Ce qui fait la couleur : l'air redit les trois mêmes notes (mi, ré, do) sur le premier accord
+// puis sur le quatrième, où elles ne veulent plus dire la même chose ; les accords gardent leur
+// neuvième ; rien ne se résout avant le sommet.
+//
+// Tout est écrit en degrés de la gamme. Main gauche et accords : 1 est la tonique deux octaves
+// sous celle de l'air.
+const JEUX = {
+  // accord : la basse, l'arche de huit croches de la main gauche, les quatre voix de la nappe
+  I: { b: 1, arche: [1, 5, 9, 10, 12, 10, 9, 5], v: [12, 15, 16, 17] },
+  IV: { b: 4, arche: [4, 8, 12, 13, 15, 13, 12, 8], v: [12, 13, 15, 17] },
+  vi: { b: 6, arche: [6, 10, 12, 13, 15, 13, 12, 10], v: [12, 13, 15, 17] },
+  V: { b: 5, arche: [5, 9, 11, 12, 15, 12, 11, 9], v: [11, 12, 15, 16] },
+  iii: { b: 3, arche: [3, 7, 9, 10, 12, 10, 9, 7], v: [12, 14, 16, 17] },
+  I3: { b: 3, arche: [3, 5, 8, 12, 15, 12, 8, 5], v: [12, 15, 16, 17] },
+  // accords empruntés au mode mineur : ils assombrissent (iv) ou éclairent d'un coup (bVI, bVII)
+  iv: { b: 4, arche: [4, 8, 9, 12.5, 15, 12.5, 9, 8], v: [11, 12.5, 15, 16] },
+  bVI: { b: 5.5, arche: [5.5, 9.5, 12.5, 15, 16.5, 15, 12.5, 9.5], v: [9.5, 12.5, 15, 16.5] },
+  bVII: { b: 6.5, arche: [6.5, 11, 13.5, 16, 13.5, 11, 13.5, 11], v: [11, 13.5, 16, 18] },
+};
+const TROIS = [[0, 3, 3], [3, 1, 2], [4, 4, 1]];                  // mi — ré do —— : la cellule de l'air
+const SONGE = {
+  bpm: 66,
+  // une mesure : [accord, jeu de la main gauche, notes de l'air]
+  parties: {
+    intro: [['I', 'arche', []], ['I', 'arche', []], ['IV', 'arche', []], ['IV', 'arche', []]],
+    A: [
+      ['I', 'arche', TROIS], ['I', 'arche', [[0, 6, 5]]],
+      ['IV', 'arche', TROIS], ['IV', 'arche', [[0, 6, 6]]],
+      ['vi', 'arche', [[0, 3, 5], [3, 1, 4], [4, 4, 3]]], ['IV', 'arche', [[0, 6, 2]]],
+      ['I', 'arche', [[0, 2, 1], [2, 2, 2], [4, 4, 3]]], ['V', 'arche', [[0, 6, 2]]],
+    ],
+    A2: [
+      ['I', 'arche', TROIS], ['I', 'arche', [[0, 4, 5], [4, 4, 8]]],
+      ['IV', 'arche', TROIS], ['IV', 'arche', [[0, 4, 6], [4, 4, 8]]],
+      ['vi', 'arche', [[0, 3, 5], [3, 1, 4], [4, 4, 3]]], ['IV', 'arche', [[0, 4, 2], [4, 4, 6]]],
+      ['IV', 'arche', [[0, 2, 1], [2, 2, 2], [4, 4, 3]]], ['I', 'arche', [[0, 8, 5]]],
+    ],
+    B: [
+      ['vi', 'pose', [[0, 4, 8], [4, 2, 7], [6, 2, 6]]], ['iii', 'pose', [[0, 6, 5]]],
+      ['IV', 'pose', [[0, 4, 6], [4, 2, 5], [6, 2, 4]]], ['I3', 'pose', [[0, 6, 3]]],
+      ['vi', 'pose', [[0, 4, 8], [4, 2, 7], [6, 2, 6]]], ['iii', 'pose', [[0, 4, 5], [4, 4, 7]]],
+      ['IV', 'pose', [[0, 4, 6], [4, 4, 8]]], ['V', 'pose', [[0, 6, 9]]],
+    ],
+    C: [
+      ['IV', 'arche', [[0, 3, 10], [3, 1, 9], [4, 4, 8]]], ['V', 'arche', [[0, 4, 9], [4, 4, 12]]],
+      ['vi', 'arche', [[0, 3, 10], [3, 1, 9], [4, 4, 8]]], ['I3', 'arche', [[0, 6, 12]]],
+      ['IV', 'arche', [[0, 3, 13], [3, 1, 12], [4, 4, 10]]], ['V', 'arche', [[0, 6, 9]]],
+      ['I', 'arche', [[0, 2, 8], [2, 2, 9], [4, 4, 10]]], ['I', 'arche', [[0, 8, 8]]],
+    ],
+    A3: [
+      ['I', 'basse', TROIS], ['I', 'eparse', [[0, 6, 5]]],
+      ['IV', 'basse', TROIS], ['IV', 'eparse', [[0, 6, 6]]],
+      ['vi', 'basse', [[0, 3, 5], [3, 1, 4], [4, 4, 3]]], ['IV', 'eparse', [[0, 6, 2]]],
+      ['IV', 'basse', [[0, 2, 1], [2, 2, 2], [4, 4, 3]]], ['I', 'pose', [[0, 8, 1]]],
+    ],
+    coda: [['IV', 'rien', [[0, 3, 10], [3, 1, 9], [4, 4, 8]]], ['IV', 'pose', [[0, 6, 6]]], ['I', 'pose', [[0, 8, 5]]], ['I', 'rien', []]],
+    silence: [['I', 'rien', []], ['I', 'rien', []], ['I', 'rien', []], ['I', 'rien', []]],
+  },
+  forme: ['intro', 'A', 'A2', 'B', 'C', 'A3', 'coda', 'silence'],
+  reprise: 1,                                                    // après le silence, on repart de A, sans l'introduction
+  nappes: { intro: 0, A: 0, A2: 0.4, B: 0.6, C: 0.8, A3: 0.3, coda: 0.3, silence: 0 },
+  lent: { A3: 1.05, coda: 1.12 },
+};
+
+// « L'aube » : une berceuse à trois temps, à la manière des pages tendres de Lena Raine. L'air monte
+// par un arpège vers une note tenue ; le quatrième accord passe en mineur (la couleur douce-amère) ;
+// au pont, deux accords venus d'ailleurs montent vers la tonique, comme un lever de jour.
+const MONTEE = [[0, 3, -2], [3, 3, 1], [6, 6, 3]];               // la, — ré — fa♯ ———
+const AUBE_A = [
+  ['I', 'arche', MONTEE], ['iii', 'arche', [[0, 6, 5], [6, 3, 3], [9, 3, 2]]],
+  ['IV', 'arche', [[0, 3, -1], [3, 3, 1], [6, 6, 3]]], ['iv', 'arche', [[0, 6, 2], [6, 6, 1]]],
+  ['I', 'arche', MONTEE], ['vi', 'arche', [[0, 6, 5], [6, 3, 6], [9, 3, 5]]],
+  ['IV', 'arche', [[0, 3, 4], [3, 3, 3], [6, 6, 2]]],
+];
+const AUBE = {
+  bpm: 54, ternaire: true,
+  parties: {
+    intro: [['I', 'arche', []], ['IV', 'arche', []]],
+    A: [...AUBE_A, ['I', 'arche', [[0, 9, 1]]]],
+    A2: [...AUBE_A, ['V', 'arche', [[0, 9, 2]]]],
+    B: [['bVI', 'pose', [[0, 6, 1], [6, 6, 2.5]]], ['bVII', 'pose', [[0, 6, 2], [6, 6, 4]]], ['I', 'arche', [[0, 9, 3]]], ['I', 'arche', [[0, 6, 5], [6, 6, 3]]]],
+    C: [...AUBE_A, ['I', 'arche', [[0, 9, 1]]]],
+    coda: [['IV', 'eparse', [[0, 3, -1], [3, 3, 1], [6, 6, 3]]], ['iv', 'pose', [[0, 6, 2], [6, 6, 1]]], ['I', 'pose', MONTEE], ['I', 'rien', []]],
+    silence: [['I', 'rien', []], ['I', 'rien', []], ['I', 'rien', []]],
+  },
+  forme: ['intro', 'A', 'A2', 'B', 'C', 'coda', 'silence'], reprise: 1,
+  nappes: { A2: 0.4, B: 0.6, C: 0.8, coda: 0.3 },
+  lent: { coda: 1.1 },
+};
+
+// « Premiers pas » : plus allant, à la manière des thèmes d'élan de Lena Raine. La basse descend
+// marche à marche sous une cellule qui monte en trois, trois, deux ; la même cellule revient sur un
+// autre accord ; au pont, un accord emprunté ouvre la fenêtre juste avant le retour.
+const PAS_JEUX = {
+  I: { b: 8, arche: [8, 10, 12, 10, 8, 10, 12, 10], v: [12, 15, 16, 17] },
+  V3: { b: 7, arche: [7, 9, 12, 9, 7, 9, 12, 9], v: [9, 12, 14, 16] },
+  vi: { b: 6, arche: [6, 8, 10, 8, 6, 8, 10, 8], v: [12, 13, 15, 17] },
+  IV: { b: 4, arche: [4, 8, 13, 8, 11, 8, 13, 8], v: [12, 13, 15, 17] },
+  V: { b: 5, arche: [5, 9, 12, 9, 11, 9, 12, 9], v: [11, 12, 15, 16] },
+  bVII: { b: 6.5, arche: [6.5, 11, 13.5, 11, 9, 11, 13.5, 11], v: [11, 13.5, 16, 18] },
+};
+const PAS_A = (jeu) => [
+  ['I', jeu, [[0, 3, -2], [3, 3, 1], [6, 2, 3]]], ['V3', jeu, [[0, 4, 2], [4, 2, 1], [6, 2, 0]]],
+  ['vi', jeu, [[0, 3, -1], [3, 3, 1], [6, 2, 3]]], ['IV', jeu, [[0, 6, 2], [6, 2, 1]]],
+  ['I', jeu, [[0, 3, 1], [3, 3, 3], [6, 2, 5]]], ['V3', jeu, [[0, 4, 6], [4, 2, 5], [6, 2, 2]]],
+  ['IV', jeu, [[0, 3, 3], [3, 3, 2], [6, 2, 1]]],
+];
+const PAS = {
+  bpm: 92, jeux: PAS_JEUX,
+  parties: {
+    intro: [['I', 'arche', []], ['V3', 'arche', []], ['vi', 'arche', []], ['IV', 'arche', []]],
+    A: [...PAS_A('arche'), ['V', 'arche', [[0, 6, 2]]]],
+    A2: [...PAS_A('arche'), ['I', 'arche', [[0, 8, 1]]]],
+    B: [
+      ['IV', 'arche', [[0, 6, 3], [6, 2, 2]]], ['V', 'arche', [[0, 6, 2], [6, 2, 3]]], ['vi', 'arche', [[0, 8, 5]]], ['vi', 'arche', [[0, 3, 3], [3, 3, 2], [6, 2, 1]]],
+      ['IV', 'arche', [[0, 6, 3], [6, 2, 5]]], ['V', 'arche', [[0, 6, 6], [6, 2, 5]]], ['bVII', 'arche', [[0, 4, 4], [4, 4, 2]]], ['V', 'arche', [[0, 6, 2]]],
+    ],
+    C: [...PAS_A('arche'), ['I', 'arche', [[0, 8, 1]]]],
+    A3: [...PAS_A('eparse'), ['I', 'pose', [[0, 8, 1]]]],
+    coda: [['IV', 'eparse', [[0, 3, 3], [3, 3, 2], [6, 2, 1]]], ['I', 'pose', [[0, 8, 1]]], ['I', 'rien', []], ['I', 'rien', []]],
+    silence: [['I', 'rien', []], ['I', 'rien', []]],
+  },
+  forme: ['intro', 'A', 'A2', 'B', 'C', 'A3', 'coda', 'silence'], reprise: 1,
+  nappes: { A2: 0.4, B: 0.6, C: 0.8, A3: 0.3, coda: 0.3 },
+  lent: { A3: 1.06, coda: 1.12 },
+};
+
+// « La dérive » : le plus dépouillé, au plus près de C418. Des accords posés, et par-dessus deux
+// notes seulement, lancées après un silence, auxquelles répond une note longue. Presque rien, et
+// beaucoup d'air entre les choses.
+const DERIVE_A = (jeu) => [
+  ['I', jeu, [[2, 2, 3], [4, 4, 5]]], ['IV', jeu, [[0, 6, 3]]], ['I', jeu, [[2, 2, 3], [4, 4, 6]]], ['IV', jeu, [[0, 6, 5]]],
+  ['vi', jeu, [[2, 2, 1], [4, 4, 3]]], ['IV', jeu, [[0, 6, 2]]], ['iv', jeu, [[2, 2, 1], [4, 4, 2]]], ['I', jeu, [[0, 8, 1]]],
+];
+const DERIVE = {
+  bpm: 60,
+  parties: {
+    intro: [['I', 'pose', []], ['IV', 'pose', []]],
+    A: DERIVE_A('pose'),
+    A2: DERIVE_A('eparse'),
+    B: [
+      ['bVII', 'pose', [[0, 4, 4], [4, 4, 2]]], ['IV', 'pose', [[0, 6, 1]]], ['I', 'eparse', TROIS], ['I', 'rien', []],
+      ['bVII', 'pose', [[0, 4, 4], [4, 4, 5]]], ['IV', 'pose', [[0, 6, 6]]], ['V', 'eparse', [[0, 3, 5], [3, 1, 4], [4, 4, 2]]], ['V', 'basse', []],
+    ],
+    C: DERIVE_A('arche'),
+    coda: [['IV', 'pose', [[2, 2, 3], [4, 4, 6]]], ['iv', 'pose', [[0, 6, 5.5]]], ['I', 'pose', [[0, 8, 5]]], ['I', 'rien', []]],
+    silence: [['I', 'rien', []], ['I', 'rien', []], ['I', 'rien', []]],
+  },
+  forme: ['intro', 'A', 'A2', 'B', 'C', 'coda', 'silence'], reprise: 1,
+  nappes: { A2: 0.4, B: 0.6, C: 0.8, coda: 0.4 },
+  lent: { coda: 1.1 },
+};
+
+// « Cœur mécanique » : du lo-fi. Pas de voix de dessus : des accords de piano électrique feutré qui
+// descendent marche à marche, une basse ronde, une batterie douce et balancée, le craquement d'un
+// vinyle ; et, à la place d'un chant, un petit motif mécanique dans le médium (trois notes qui
+// tombent, une qui répond), qui tourne comme un mouvement d'horlogerie et suit les accords.
+const LOFI_JEUX = {
+  IV: { b: 4, v: [13, 15, 17, 19] },         // sol majeur 9
+  iii: { b: 3, v: [12, 14, 16, 17] },        // fa♯ mineur 7
+  ii: { b: 2, v: [11, 13, 15, 17] },         // mi mineur 9
+  V: { b: 5, v: [11, 13, 15, 17] },          // la 13 suspendu
+  I: { b: 1, v: [10, 12, 14, 16] },          // ré majeur 9
+  vi: { b: 6, v: [12, 14, 15, 17] },         // si mineur 9
+  II: { b: 2, v: [11.5, 13, 15, 17] },       // mi 9 : un accord emprunté, qui serre le cœur
+  iv: { b: 4, v: [12.5, 15, 16, 18] },       // sol mineur 6 : idem
+};
+// l'accord égrené du piano électrique, et une redite plus douce de ses deux voix du haut
+const cle = (j) => [
+  ...j.v.map((d, k) => [0.08 * k, 7, d, 0.36 + 0.02 * k, 'rhodesDoux']),
+  [5.05, 3, j.v[2], 0.22, 'rhodesDoux'], [5.13, 3, j.v[3], 0.26, 'rhodesDoux'],
+];
+const LOFI_MAINS = {
+  cle,
+  cleBasse: (j) => [...cle(j), [0, 3, j.b, 0.62, 'basseDouce'], [5, 2.5, j.b, 0.42, 'basseDouce']],
+  cleBasse2: (j) => [...cle(j), [0, 3, j.b, 0.62, 'basseDouce'], [3.62, 1, j.b + 7, 0.3, 'basseDouce'], [5, 2.5, j.b, 0.44, 'basseDouce']],
+  basse: (j) => [[0, 6, j.b, 0.5, 'basseDouce']],
+};
+// le motif mécanique, pour chaque accord
+const TIC = {
+  IV: [[1, 1, 5], [2, 1, 3], [3, 1, 1], [5, 2, 3]],
+  iii: [[1, 1, 5], [2, 1, 3], [3, 1, 0], [5, 2, 2]],
+  ii: [[1, 1, 3], [2, 1, 1], [3, 1, -1], [5, 2, 1]],
+  V: [[1, 1, 3], [2, 1, 1], [3, 1, -1], [5, 2, 2]],
+  I: [[1, 1, 5], [2, 1, 3], [3, 1, 2], [5, 2, 3]],
+};
+const tour = (jeu, fin = 'V') => ['IV', 'iii', 'ii', fin].map((acc) => [acc, jeu, TIC[acc]]);
+const KICK = [0, 'kick', 0.9], CAISSES = [[2.06, 'caisse', 0.5], [6.06, 'caisse', 0.55]];
+const CHARLEYS = [0, 1, 2, 3, 4, 5, 6, 7].map((k) => [k, 'charley', k % 2 ? 0.3 : 0.2]);
+const BATTERIE = [
+  [KICK, [5, 'kick', 0.6], ...CAISSES, ...CHARLEYS, [3.62, 'charley', 0.14]],
+  [KICK, [3, 'kick', 0.5], [5, 'kick', 0.6], ...CAISSES, [7.62, 'caisse', 0.18], ...CHARLEYS],
+];
+const LOFI = {
+  bpm: 76, jeux: LOFI_JEUX, mains: LOFI_MAINS, chant: 'kalimba', forceAir: 0.7,
+  plafond: 5200, pleurage: 1.6, ambiance: 'vinyle', salle: [0.3, 0.3],
+  parties: {
+    intro: [['IV', 'cle', []], ['iii', 'cle', []], ['ii', 'cle', TIC.ii], ['V', 'cle', TIC.V]],
+    A: [...tour('cleBasse'), ...tour('cleBasse2')],
+    A2: [...tour('cleBasse'), ...tour('cleBasse2', 'I')],
+    // le pont : le motif se tait ; deux notes longues par mesure, et les deux accords empruntés
+    B: [
+      ['vi', 'cleBasse', [[0, 4, 5], [4, 4, 3]]], ['II', 'cleBasse', [[0, 6, 4.5], [6, 2, 3]]],
+      ['IV', 'cleBasse', [[0, 3, 3], [3, 1, 2], [4, 4, 1]]], ['iv', 'cleBasse', [[0, 6, 2], [6, 2, 1]]],
+      ['vi', 'cleBasse', [[0, 4, 5], [4, 4, 3]]], ['II', 'cleBasse', [[0, 6, 4.5], [6, 2, 3]]],
+      ['IV', 'cleBasse', [[0, 3, 3], [3, 1, 2], [4, 4, 1]]], ['iv', 'cleBasse', [[0, 8, 1]]],
+    ],
+    C: [...tour('cleBasse2'), ...tour('cleBasse2')],
+    outro: [['IV', 'cle', TIC.IV], ['iii', 'cle', TIC.iii], ['ii', 'cle', []], ['I', 'cle', []]],
+    silence: [['I', 'rien', []], ['I', 'rien', []]],
+  },
+  forme: ['intro', 'A', 'A2', 'B', 'C', 'A2', 'outro', 'silence'], reprise: 1,
+  nappes: { B: 0.5, C: 0.4 },
+  lent: { outro: 1.06 },
+  batterie: { A: BATTERIE, A2: BATTERIE, C: BATTERIE, B: [[...CAISSES.map(([q, n, f]) => [q, n, f * 0.7]), ...CHARLEYS.filter((c) => c[0] % 2)]] },
+};
+
+// « L'automate » : un arrangement par paliers, d'après ce que mesure l'écoute d'un morceau que
+// l'utilisateur aime (« Another Lofi Day », Jaimie Pangan) : l'harmonie y bouge à peine, tout vient
+// des couches qui entrent l'une après l'autre.
+//   1. le lit : trois notes tenues dans le grave-médium (c'est la bande la plus forte du début à la
+//      fin), et de loin en loin une note seule ou une étincelle répétée, très douce ;
+//   2. la mécanique : une cellule « trois croches, un silence » qui tourne sur la quinte, une basse ;
+//   3. le chant : il entre le dernier, lent (deux notes par mesure au plus), dans le médium ;
+//   4. l'élan : tout enfle ; puis la retombée.
+// Dans le jeu, ces paliers suivront la peinture de la toile.
+const AUTO_JEUX = {
+  // le lit (notes tenues), la cellule mécanique, et les voix de l'accord, sur une pédale de tonique
+  I: { b: 1, lit: [8, 10, 12], meca: [12, 15, 16], v: [8, 10, 12, 16] },        // ré fa♯ la · la ré mi
+  IV: { b: 1, lit: [8, 11, 13], meca: [13, 15, 16], v: [8, 11, 13, 15] },       // ré sol si · si ré mi
+  vi: { b: 6, lit: [8, 10, 13], meca: [13, 15, 17], v: [8, 10, 13, 15] },       // ré fa♯ si · si ré fa♯
+};
+const meca = (j) => [[0, 1, j.meca[0], 0.34, 'marimba'], [1, 1, j.meca[1], 0.3, 'marimba'], [2, 1, j.meca[2], 0.36, 'marimba'],
+  [4, 1, j.meca[0], 0.32, 'marimba'], [5, 1, j.meca[2], 0.3, 'marimba'], [6, 1, j.meca[1], 0.34, 'marimba']];
+// au palier du chant, la cellule ne s'arrête plus et se double à l'octave, plus doucement
+const mecaPlein = (j) => [0, 1, 2, 1, 0, 2, 1].flatMap((k, q) => [[q, 1, j.meca[k], q % 4 === 0 ? 0.4 : 0.34, 'marimba'], [q, 1, j.meca[k] + 7, 0.2, 'marimba']]);
+const basseLongue = (j) => [0, 14, j.b, 0.5, 'basseDouce'];
+const etincelle = (degres, pas0 = 2) => degres.map((d, k) => [pas0 + k, k === degres.length - 1 ? 2 : 1, d, 0.2 - 0.03 * k, 'celesta']);
+const seule = (d, pas0 = 0, duree = 8) => [[pas0, duree, d, 0.3]];             // une note seule, par l'instrument choisi
+const AUTO_MAINS = {
+  rien: () => [],
+  meca, mecaPlein,
+  mecaBasse: (j) => [...meca(j), basseLongue(j)],
+  pleinBasse: (j) => [...mecaPlein(j), [0, 7, j.b, 0.5, 'basseDouce']],
+};
+// le chant du troisième palier : [degré, durée], et une étincelle deux octaves plus haut une mesure sur deux
+const AUTO_CHANT = [[[3, 8]], [[5, 8]], [[6, 4], [5, 4]], [[3, 8]], [[2, 8]], [[5, 8]], [[6, 4], [5, 4]], [[3, 8]], [[2, 4], [3, 4]], [[5, 8]], [[6, 4], [8, 4]], [[5, 8]]];
+const AUTO_ACCORDS = ['I', 'I', 'IV', 'I', 'vi', 'vi', 'IV', 'I', 'IV', 'IV', 'I', 'I'];
+const AUTOMATE = {
+  bpm: 90, jeux: AUTO_JEUX, mains: AUTO_MAINS, chant: 'verre', forceAir: 1.2,
+  plafond: 7000, pleurage: 1.3, ambiance: 'vinyle', salle: [0.2, 0.6], nappeGrave: true,
+  parties: {
+    lit: [
+      ['I', () => [], []], ['I', () => seule(15), []], ['I', () => etincelle([24, 24, 24]), []], ['I', () => seule(17), []],
+      ['IV', () => [...etincelle([25, 25], 1), ...seule(18, 4, 4)], []], ['IV', () => seule(20), []], ['I', () => etincelle([26, 26, 26]), []], ['I', () => seule(19), []],
+      ['IV', () => [...seule(18, 0, 4), ...seule(20, 4, 4)], []], ['IV', () => etincelle([25, 27], 1), []], ['I', () => seule(17), []], ['I', () => etincelle([24, 24, 24], 4), []],
+    ],
+    meca: [
+      ['I', 'mecaBasse', []], ['I', 'meca', []], ['IV', 'mecaBasse', [[0, 8, 3]]], ['IV', 'meca', []],
+      ['I', 'mecaBasse', []], ['I', 'meca', []], ['IV', 'mecaBasse', [[0, 8, 5]]], ['I', 'meca', []],
+    ],
+    chant: AUTO_CHANT.map((notes, i) => {
+      let q = 0;
+      const air = notes.map(([d, duree]) => { const n = [q, duree, d]; q += duree; return n; });
+      const etoile = i % 2 === 0 ? [[0, 2, notes[0][0] + 21, 0.17, 'celesta']] : [];
+      return [AUTO_ACCORDS[i], (j) => [...AUTO_MAINS.pleinBasse(j), ...etoile], air];
+    }),
+    elan: [
+      ['IV', 'pleinBasse', [[0, 8, 6]]], ['IV', 'pleinBasse', [[0, 8, 8]]],
+      ['I', (j) => [...AUTO_MAINS.pleinBasse(j), ...etincelle([24, 26], 4)], [[0, 8, 5]]],
+      ['I', (j) => [...AUTO_MAINS.pleinBasse(j), ...etincelle([27, 29, 31], 2)], [[0, 8, 5]]],
+    ],
+    retombee: [['I', (j) => [...meca(j).slice(0, 3), ...seule(15, 4, 4)], [[0, 8, 1]]], ['I', () => seule(8), []], ['I', 'rien', []], ['I', 'rien', []]],
+    silence: [['I', 'rien', []], ['I', 'rien', []]],
+  },
+  forme: ['lit', 'meca', 'chant', 'elan', 'retombee', 'silence'], reprise: 0,
+  // le lit : sa force à chaque palier (il est là du début à la fin, et il enfle)
+  lits: { lit: 0.35, meca: 0.5, chant: 0.62, elan: 0.9, retombee: 0.3 },
+  litsHauts: { chant: 0.3, elan: 0.65 },                         // aux derniers paliers, le lit se double à l'octave : la musique s'ouvre
+  elans: { elan: true },
+  lent: { retombee: 1.1 },
+};
+
+// Les jeux de la main gauche, pour un accord donné : [pas, durée, degré, force]
+const MAINS = {
+  arche: (j) => j.arche.map((d, k) => [k, k === 0 ? 8 : 4, d, k === 0 ? 0.5 : [0.26, 0.3, 0.34, 0.38, 0.34, 0.3, 0.26][k - 1]]),
+  eparse: (j) => [0, 2, 4, 6].map((k) => [k, k === 0 ? 8 : 5, j.arche[k], k === 0 ? 0.46 : 0.3]),
+  // accord posé : la basse, puis trois voix égrenées juste après, et la basse redite à mi-mesure
+  pose: (j) => [[0, 8, j.b, 0.48], ...j.v.slice(0, 3).map((d, k) => [0.12 * (k + 1), 8, d, 0.3 + 0.02 * k]), [4, 4, j.b + 7, 0.24]],
+  basse: (j) => [[0, 8, j.b, 0.46]],
+  rien: () => [],
+};
+
+function preparerMorceau(t, m) {
+  const grave = t.chant.base - 24, jeux = m.jeux || JEUX;
+  // en mesure ternaire, l'air est écrit sur douze pas ; la main gauche, écrite en croches, y est balancée
+  const pas = (x) => (!m.ternaire ? x : Number.isInteger(x) ? balance(x) : x * 1.5);
+  const out = {
+    ...t, bpm: m.bpm, voix: [], nappe: null, perc: null, gouttes: null, chant: { inst: m.chant || 'piano', base: t.chant.base },
+    ambiance: m.ambiance ?? t.ambiance, salle: m.salle || t.salle,
+    plafond: m.plafond, pleurage: m.pleurage, forceAir: m.forceAir, batterie: m.batterie,
+    nappeGrave: m.nappeGrave, elans: m.elans, lits: m.lits ? {} : null,
+    pasParMesure: m.ternaire ? 12 : 8, dureePas: 60 / m.bpm / (m.ternaire ? 3 : 2), tonique: classe(t.ton),
+    forme: m.forme, reprise: m.reprise, nappes: m.nappes, lent: m.lent,
+    harmonie: {}, air: {}, accomp: {},
+  };
+  for (const [nom, mesures] of Object.entries(m.parties)) {
+    out.harmonie[nom] = mesures.map(([acc]) => ({ sym: acc, b: hauteur(t, jeux[acc].b, grave), v: jeux[acc].v.map((d) => hauteur(t, d, grave)), tierce: 4 }));
+    out.air[nom] = mesures.map(([, , notes]) => {
+      const l = notes.map(([pas, duree, degre]) => ({ pas, duree, midi: hauteur(t, degre), rang: 0 }));
+      l.forEach((n, k) => { n.lie = k < l.length - 1 && n.pas + n.duree >= l[k + 1].pas; });
+      return l;
+    });
+    // le lit d'une partie : les notes tenues de son premier accord, pour toute sa durée
+    if (m.lits && m.lits[nom]) out.lits[nom] = { notes: jeux[mesures[0][0]].lit.map((d) => hauteur(t, d, grave)), niveau: m.lits[nom], haut: (m.litsHauts && m.litsHauts[nom]) || 0 };
+    out.accomp[nom] = mesures.map(([acc, jeu]) => (typeof jeu === 'function' ? jeu : (m.mains && m.mains[jeu]) || MAINS[jeu])(jeux[acc]).map(([p0, duree, degre, force, inst]) => ({ pas: pas(p0), duree: m.ternaire ? duree * 1.5 : duree, midi: hauteur(t, degre, grave), force, inst })));
+  }
+  return out;
+}
+
+AIRS.songe = {
+  nom: 'Le songe', detail: 'un morceau long (trois minutes), à la manière de C418 : il se déploie, respire, et ne tourne pas en boucle',
+  morceau: SONGE,
+};
+AIRS.coeur = {
+  nom: 'Cœur mécanique', detail: 'lo-fi : accords feutrés, basse ronde, batterie douce, vinyle ; pas de voix de dessus, un petit motif mécanique qui tourne',
+  morceau: LOFI, instrument: 'kalimba',
+};
+AIRS.automate = {
+  nom: 'L’automate', detail: 'par paliers, d’après le morceau de Jaimie Pangan : un lit de notes tenues, puis une petite mécanique, puis un chant lent, puis l’élan',
+  morceau: AUTOMATE, instrument: 'verre',
+};
+AIRS.aube = {
+  nom: 'L’aube', detail: 'morceau long : une berceuse à trois temps, tendre ; un accord qui passe en mineur, un pont qui s’éclaire',
+  morceau: AUBE,
+};
+AIRS.pas = {
+  nom: 'Premiers pas', detail: 'morceau long, plus allant : la basse descend marche à marche sous une cellule qui monte',
+  morceau: PAS,
+};
+AIRS.derive = {
+  nom: 'La dérive', detail: 'morceau long, le plus dépouillé : des accords posés, deux notes, une réponse, beaucoup de silence',
+  morceau: DERIVE,
+};
+
+const essais = new Map();
+// Le premier tableau, avec un autre air
+export function partitionEssai(nom) {
+  let p = essais.get(nom);
+  if (!p) {
+    const a = AIRS[nom], t = TABLEAUX[0];
+    p = a.morceau ? preparerMorceau(t, a.morceau) : preparer({
+      ...t, bpm: a.bpm, fenetres: a.fenetres, chant: { inst: 'piano', base: t.chant.base },
+      accords: { A: transposer(a.accords.A, t.ton), B: transposer(a.accords.B, t.ton) },
+      voix: [{ inst: 'piano', de: 0.2, gain: 0.7, motifs: a.main }],
+    }, a.air);
+    p.aSuite = null;
+    essais.set(nom, p);
+  }
+  return p;
+}
+
